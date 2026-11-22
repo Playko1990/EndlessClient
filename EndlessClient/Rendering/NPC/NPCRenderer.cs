@@ -49,7 +49,6 @@ namespace EndlessClient.Rendering.NPC
         private EODirection _opaqueCenterDirection;
         private int _opaqueCenterGraphic = -1;
 
-
         private XNALabel _nameLabel;
         private IChatBubble _chatBubble;
 
@@ -260,8 +259,9 @@ namespace EndlessClient.Rendering.NPC
             EnsureOpaqueBounds(data.Graphic, frameTexture);
             HorizontalCenter = DrawArea.X + _opaqueCenterInFrame;
 
-            var nameLabelGridCoordinates = _gridDrawCoordinateCalculator.CalculateDrawCoordinates(NPC.WithX(NPC.X - 1).WithY(NPC.Y - 1));
-            NameLabelY = (int)nameLabelGridCoordinates.Y - metaData.NameLabelOffset;
+            // NameLabelY is refreshed in GetNameLabelPosition from the sprite top.
+            // Keep a sensible default here for HP bars / chat bubbles before the label exists.
+            NameLabelY = OpaqueSpriteTop - 12 - metaData.NameLabelOffset;
 
             EffectTargetArea = DrawArea.WithSize(DrawArea.Width + horizontalOffset * 2, DrawArea.Height);
         }
@@ -395,6 +395,12 @@ namespace EndlessClient.Rendering.NPC
 
         private Vector2 GetNameLabelPosition()
         {
+            // Match CharacterRenderer: park the label just above the sprite top, centered
+            // on the NPC. The old tile (X-1,Y-1) baseline drifted with camera/sprite size
+            // and often sat mid-body or away from the animal entirely.
+            var labelHeight = (int)(_nameLabel?.ActualHeight ?? 0);
+            var nameHeight = _npcSpriteSheet.GetNPCMetadata(_enfFileProvider.ENFFile[NPC.ID].Graphic).NameLabelOffset;
+            NameLabelY = OpaqueSpriteTop - 12 - labelHeight - nameHeight;
             return new Vector2(HorizontalCenter - (_nameLabel.ActualWidth / 2f), NameLabelY);
         }
 

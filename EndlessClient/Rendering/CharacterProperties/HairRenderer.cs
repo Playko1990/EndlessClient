@@ -37,7 +37,13 @@ namespace EndlessClient.Rendering.CharacterProperties
                 var skinLoc = _skinRenderLocationCalculator.CalculateDrawLocationOfCharacterSkin(
                     _skinSheet.SourceRectangle, parentCharacterDrawArea, weaponMetadata.Ranged);
                 drawLoc = _hairRenderLocationCalculator.CalculateDrawLocationOfCharacterHairFromSkin(
-                    _hairSheet.SourceRectangle, _skinSheet.SourceRectangle, skinLoc);
+                    _hairSheet.SourceRectangle,
+                    _skinSheet.SourceRectangle,
+                    skinLoc,
+                    SkinRenderLocationCalculator.FindOpaqueTopY(_skinSheet),
+                    SkinRenderLocationCalculator.FindOpaqueTopY(_hairSheet),
+                    SkinRenderLocationCalculator.FindOpaqueCenterX(_skinSheet, headBandOnly: true),
+                    SkinRenderLocationCalculator.FindOpaqueCenterX(_hairSheet));
             }
             else
             {

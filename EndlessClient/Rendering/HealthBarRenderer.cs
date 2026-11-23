@@ -18,11 +18,21 @@ namespace EndlessClient.Rendering
         // Drawn above characters/NPCs — 2x native size for readability on large windows.
         private const float DisplayScale = 2f;
 
+        // Screen pixels between the sprite top and the bar. Same gap for every size.
+        private const int ScreenGapAboveSprite = 8;
+
+        // One small sideways slide so two bars can both be read. A bar that covers
+        // the player may move farther so it clears the body. The player bar never moves.
+        private const float NpcOverlapNudgeMax = 28f;
+        private const float NpcPlayerClearMax = 96f;
+        private const float NpcOverlapGap = 2f;
+
         private static readonly object ActiveLock = new();
         private static readonly List<HealthBarRenderer> ActiveBars = new();
 
         private readonly IMapActor _parentReference;
         private readonly ICharacterRendererProvider _characterRendererProvider;
+        private readonly IClientWindowSizeProvider _clientWindowSizeProvider;
         private readonly bool _isNpc;
 
         private readonly SpriteBatch _spriteBatch;
@@ -38,7 +48,7 @@ namespace EndlessClient.Rendering
 
         private float _frameOffset;
         private Vector2 _damageCounterPosition, _healthBarPosition;
-        private Rectangle _stackBounds;
+        private Rectangle _homeStackBounds;
         private bool _registeredActive;
 
         static HealthBarRenderer()
@@ -51,11 +61,13 @@ namespace EndlessClient.Rendering
         public HealthBarRenderer(IEndlessGameProvider endlessGameProvider,
                                  INativeGraphicsManager nativeGraphicsManager,
                                  ICharacterRendererProvider characterRendererProvider,
+                                 IClientWindowSizeProvider clientWindowSizeProvider,
                                  IMapActor parentReference)
             : base((Game)endlessGameProvider.Game)
         {
             _parentReference = parentReference;
             _characterRendererProvider = characterRendererProvider;
+            _clientWindowSizeProvider = clientWindowSizeProvider;
             _isNpc = parentReference is INPCRenderer;
 
             _spriteBatch = new SpriteBatch(Game.GraphicsDevice);
@@ -122,25 +134,27 @@ namespace EndlessClient.Rendering
             var barW = _healthBarBackgroundSource.Width * DisplayScale;
             var barH = _healthBarBackgroundSource.Height * DisplayScale;
 
-            // Players get more lift above the hair. NPCs stay tight over the opaque sprite
-            // top so adjacent bars don't float up onto the player's head.
-            var clearance = _isNpc ? 18f : 52f;
-            var centerX = (float)_parentReference.HorizontalCenter;
-            var barTop = _parentReference.HealthBarAnchorY - barH - clearance;
+            // Anchor is the sprite top in map pixels. Place the bar in screen pixels
+            // so a short goat and a tall witch get the same gap above the graphic.
+            var width = _clientWindowSizeProvider.Width;
+            var height = _clientWindowSizeProvider.Height;
+            var anchor = WorldCamera.WorldToScreen(
+                new Vector2(_parentReference.HorizontalCenter, _parentReference.HealthBarAnchorY),
+                width, height);
+            var centerX = anchor.X;
+            var barTop = anchor.Y - barH - ScreenGapAboveSprite;
 
             var stackTop = barTop - _frameOffset * DisplayScale - barH;
             var stackBottom = barTop + barH;
             var stackHeight = stackBottom - stackTop;
 
+            _homeStackBounds = MakeStackRect(centerX, stackTop, barW, stackHeight);
             if (_isNpc)
-                centerX = NudgeNpcBarOffPlayerSprite(centerX, barW, stackTop, stackHeight);
+                centerX += NpcBarShift();
 
-            // Player ↔ NPC (and NPC ↔ NPC) floating bars must not cover each other.
-            SeparateFromOtherBars(ref centerX, ref barTop, barW, stackHeight);
             stackTop = barTop - _frameOffset * DisplayScale - barH;
 
             _healthBarPosition = new Vector2(centerX - barW / 2f, barTop);
-            _stackBounds = MakeStackRect(centerX, stackTop, barW, barTop + barH - stackTop);
 
             if (_isMiss)
             {
@@ -157,91 +171,95 @@ namespace EndlessClient.Rendering
         }
 
         /// <summary>
-        /// Keep NPC chrome off the main player's sprite silhouette.
+        /// Slide this NPC bar off the player when it covers them, then just far enough
+        /// to clear another bar. The player bar is never moved.
         /// </summary>
-        private float NudgeNpcBarOffPlayerSprite(float centerX, float barW, float stackTop, float stackHeight)
+        private float NpcBarShift()
         {
-            var player = _characterRendererProvider.MainCharacterRenderer.Match(
-                some: r => r,
-                none: () => (ICharacterRenderer)null);
-            if (player == null || ReferenceEquals(player, _parentReference))
-                return centerX;
+            var home = _homeStackBounds;
+            var shift = ShiftToClearPlayer(home);
 
-            var avoid = player.DrawArea;
-            avoid.Inflate(12, 20);
-
-            var pushAway = _parentReference.HorizontalCenter <= avoid.Center.X ? -1f : 1f;
-
-            for (var i = 0; i < 40; i++)
-            {
-                var barRect = MakeStackRect(centerX, stackTop, barW, stackHeight);
-                if (!barRect.Intersects(avoid))
-                    break;
-
-                centerX += pushAway * 4f;
-            }
-
-            return centerX;
-        }
-
-        /// <summary>
-        /// Push this bar away from every other visible floating HP stack so player and
-        /// NPC bars never sit on top of each other.
-        /// </summary>
-        private void SeparateFromOtherBars(ref float centerX, ref float barTop, float barW, float stackHeight)
-        {
             lock (ActiveLock)
             {
-                for (var pass = 0; pass < 32; pass++)
+                foreach (var other in ActiveBars)
                 {
-                    var stackTop = barTop - _frameOffset * DisplayScale - (_healthBarBackgroundSource.Height * DisplayScale);
-                    var myRect = MakeStackRect(centerX, stackTop, barW, stackHeight);
-                    myRect.Inflate(3, 3);
+                    if (ReferenceEquals(other, this) || !other.Visible || !other.Enabled)
+                        continue;
 
-                    var moved = false;
-                    foreach (var other in ActiveBars)
-                    {
-                        if (ReferenceEquals(other, this) || !other.Visible || !other.Enabled)
-                            continue;
+                    var theirs = other._homeStackBounds;
+                    if (theirs.IsEmpty || !home.Intersects(theirs))
+                        continue;
 
-                        var theirs = other._stackBounds;
-                        if (theirs.IsEmpty)
-                            continue;
+                    var dir = OverlapDirection(other);
+                    var needed = dir < 0f
+                        ? theirs.Left - home.Right - NpcOverlapGap
+                        : theirs.Right - home.Left + NpcOverlapGap;
 
-                        theirs.Inflate(3, 3);
-                        if (!myRect.Intersects(theirs))
-                            continue;
-
-                        // Horizontal: each bar stays over its own parent.
-                        var dir = _parentReference.HorizontalCenter <= other._parentReference.HorizontalCenter
-                            ? -1f
-                            : 1f;
-                        centerX += dir * 6f;
-
-                        // Vertical: player stack lifts; NPC stack drops — clears leftover overlap.
-                        if (_isNpc != other._isNpc)
-                        {
-                            if (_isNpc)
-                                barTop += 5f;
-                            else
-                                barTop -= 5f;
-                        }
-                        else
-                        {
-                            // Same kind (two NPCs): split vertically a little too.
-                            barTop += dir > 0 ? 3f : -3f;
-                        }
-
-                        moved = true;
-                        stackTop = barTop - _frameOffset * DisplayScale - (_healthBarBackgroundSource.Height * DisplayScale);
-                        myRect = MakeStackRect(centerX, stackTop, barW, stackHeight);
-                        myRect.Inflate(3, 3);
-                    }
-
-                    if (!moved)
-                        break;
+                    if (Math.Abs(needed) > Math.Abs(shift))
+                        shift = needed;
                 }
             }
+
+            var cap = Math.Abs(ShiftToClearPlayer(home)) > 0.5f ? NpcPlayerClearMax : NpcOverlapNudgeMax;
+            if (shift > cap)
+                shift = cap;
+            else if (shift < -cap)
+                shift = -cap;
+
+            return shift;
+        }
+
+        private float ShiftToClearPlayer(Rectangle home)
+        {
+            var player = _characterRendererProvider.MainCharacterRenderer;
+            if (!player.HasValue)
+                return 0f;
+
+            var shift = 0f;
+            player.MatchSome(renderer =>
+            {
+                if (ReferenceEquals(renderer, _parentReference))
+                    return;
+
+                var body = WorldRectToScreen(renderer.DrawArea);
+                if (body.IsEmpty || !home.Intersects(body))
+                    return;
+
+                var away = home.Center.X >= body.Center.X ? 1f : -1f;
+                var needed = away > 0f
+                    ? body.Right - home.Left + NpcOverlapGap
+                    : body.Left - home.Right - NpcOverlapGap;
+                shift = needed;
+            });
+
+            return shift;
+        }
+
+        private Rectangle WorldRectToScreen(Rectangle world)
+        {
+            var width = _clientWindowSizeProvider.Width;
+            var height = _clientWindowSizeProvider.Height;
+            var topLeft = WorldCamera.WorldToScreen(new Vector2(world.Left, world.Top), width, height);
+            var bottomRight = WorldCamera.WorldToScreen(new Vector2(world.Right, world.Bottom), width, height);
+            var x = (int)Math.Floor(Math.Min(topLeft.X, bottomRight.X));
+            var y = (int)Math.Floor(Math.Min(topLeft.Y, bottomRight.Y));
+            var w = (int)Math.Ceiling(Math.Abs(bottomRight.X - topLeft.X));
+            var h = (int)Math.Ceiling(Math.Abs(bottomRight.Y - topLeft.Y));
+            return new Rectangle(x, y, Math.Max(1, w), Math.Max(1, h));
+        }
+
+        private float OverlapDirection(HealthBarRenderer other)
+        {
+            var mine = _parentReference.HorizontalCenter;
+            var theirs = other._parentReference.HorizontalCenter;
+            if (mine != theirs)
+                return mine < theirs ? -1f : 1f;
+
+            // Same column: the NPC yields and the player bar stays over the head.
+            if (!_isNpc || other._isNpc)
+                return GetHashCode() < other.GetHashCode() ? -1f : 1f;
+
+            return 1f;
         }
 
         private static Rectangle MakeStackRect(float centerX, float stackTop, float barW, float stackHeight)
@@ -277,7 +295,7 @@ namespace EndlessClient.Rendering
             {
                 ActiveBars.Remove(this);
                 _registeredActive = false;
-                _stackBounds = Rectangle.Empty;
+                _homeStackBounds = Rectangle.Empty;
             }
         }
 
@@ -285,12 +303,16 @@ namespace EndlessClient.Rendering
         {
             _spriteBatch.Begin(samplerState: SamplerState.PointClamp);
 
+            // Positions are already screen pixels, pinned to the sprite top.
+            var numberOrigin = _damageCounterPosition;
+            var barOrigin = _healthBarPosition;
+
             var numberNdx = 0;
             foreach (var numberSource in _numberSourceRectangles)
             {
                 var dest = new Rectangle(
-                    (int)(_damageCounterPosition.X + numberNdx * DigitWidth * DisplayScale),
-                    (int)_damageCounterPosition.Y,
+                    (int)(numberOrigin.X + numberNdx * DigitWidth * DisplayScale),
+                    (int)numberOrigin.Y,
                     (int)(numberSource.Width * DisplayScale),
                     (int)(numberSource.Height * DisplayScale));
                 _spriteBatch.Draw(_sourceTexture, dest, numberSource, Color.White);
@@ -298,15 +320,15 @@ namespace EndlessClient.Rendering
             }
 
             var barBgDest = new Rectangle(
-                (int)_healthBarPosition.X,
-                (int)_healthBarPosition.Y,
+                (int)barOrigin.X,
+                (int)barOrigin.Y,
                 (int)(_healthBarBackgroundSource.Width * DisplayScale),
                 (int)(_healthBarBackgroundSource.Height * DisplayScale));
             _spriteBatch.Draw(_sourceTexture, barBgDest, _healthBarBackgroundSource, Color.White);
 
             var barFillDest = new Rectangle(
-                (int)_healthBarPosition.X,
-                (int)_healthBarPosition.Y,
+                (int)barOrigin.X,
+                (int)barOrigin.Y,
                 (int)(_healthBarSourceRectangle.Width * DisplayScale),
                 (int)(_healthBarSourceRectangle.Height * DisplayScale));
             _spriteBatch.Draw(_sourceTexture, barFillDest, _healthBarSourceRectangle, Color.White);

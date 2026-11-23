@@ -11,7 +11,9 @@ using EOLib.Domain.Character;
 using EOLib.Domain.Extensions;
 using EOLib.Domain.Interact;
 using EOLib.Domain.Map;
+using EOLib.IO;
 using EOLib.IO.Map;
+using EOLib.IO.Repositories;
 using Microsoft.Xna.Framework;
 using MonoGame.Extended.Input;
 using MonoGame.Extended.Input.InputListeners;
@@ -38,6 +40,14 @@ namespace EndlessClient.Rendering.Map
         private readonly IGridDrawCoordinateCalculator _gridDrawCoordinateCalculator;
         private readonly IMapInteractionController _mapInteractionController;
         private readonly INPCInteractionController _npcInteractionController;
+        private readonly IENFFileProvider _enfFileProvider;
+
+        // Same large target for every dialog NPC. Shop and skill sprites are much
+        // shorter than quest sprites, so DrawArea alone makes them hard to click.
+        private const int DialogNpcClickBoundsPad = 1;
+        private const int DialogNpcFootingHalfWidth = 1;
+        private const int DialogNpcFootingHeight = 1;
+        private const int DialogNpcFootingBelow = 1;
 
         public override Rectangle EventArea => new(0, 0, _clientWindowSizeProvider.Width, _clientWindowSizeProvider.Height);
 
@@ -56,7 +66,8 @@ namespace EndlessClient.Rendering.Map
                                IGridDrawCoordinateCalculator gridDrawCoordinateCalculator,
 
                                IMapInteractionController mapInteractionController,
-                               INPCInteractionController npcInteractionController)
+                               INPCInteractionController npcInteractionController,
+                               IENFFileProvider enfFileProvider)
         {
             _hudControlProvider = hudControlProvider;
             _clientWindowSizeProvider = clientWindowSizeProvider;
@@ -73,6 +84,7 @@ namespace EndlessClient.Rendering.Map
 
             _mapInteractionController = mapInteractionController;
             _npcInteractionController = npcInteractionController;
+            _enfFileProvider = enfFileProvider;
         }
 
         protected override bool HandleMouseDown(IXNAControl control, MouseEventArgs eventArgs)
@@ -121,13 +133,19 @@ namespace EndlessClient.Rendering.Map
                     .CompareTo(b.Y * _currentMapProvider.CurrentMap.Properties.Width + b.X) * -1;
             });
 
+            // DrawAreas are in pre-zoom map space. The mouse is in screen space.
+            var world = WorldCamera.ScreenToWorld(
+                eventArgs.Position.ToVector2(),
+                _clientWindowSizeProvider.Width,
+                _clientWindowSizeProvider.Height).ToPoint();
+
             foreach (var entity in entities)
             {
                 var bounds = GetEntityBounds(entity);
 
-                if (bounds.Contains(eventArgs.Position))
+                if (bounds.Contains(world))
                 {
-                    if (DispatchClickToEntity(entity, eventArgs))
+                    if (DispatchClickToEntity(entity, eventArgs, world))
                     {
                         _hudControlProvider.GetComponent<ICharacterAnimator>(HudControlIdentifier.CharacterAnimator)
                             .CancelClickToWalk();
@@ -150,12 +168,12 @@ namespace EndlessClient.Rendering.Map
             return false;
         }
 
-        private bool DispatchClickToEntity(IMapEntity entity, MouseEventArgs eventArgs)
+        private bool DispatchClickToEntity(IMapEntity entity, MouseEventArgs eventArgs, Point worldPosition)
         {
             return entity switch
             {
                 DomainCharacter c => HandleCharacterClick(c, eventArgs.Button),
-                DomainNPC n => eventArgs.Button == MouseButton.Left && HandleNPCClick(n, eventArgs.Position),
+                DomainNPC n => eventArgs.Button == MouseButton.Left && HandleNPCClick(n, worldPosition),
                 SignMapEntity s => eventArgs.Button == MouseButton.Left && HandleSignClick(s),
                 TileSpecMapEntity ts => eventArgs.Button == MouseButton.Left && HandleTileSpecClick(ts),
                 _ => throw new ArgumentException()
@@ -167,7 +185,7 @@ namespace EndlessClient.Rendering.Map
             return entity switch
             {
                 DomainCharacter c => GetCharacterRendererArea(c.ID),
-                DomainNPC n => GetNPCRendererArea(n.Index),
+                DomainNPC n => GetNPCRendererArea(n),
                 SignMapEntity or TileSpecMapEntity => GetObjectBounds(entity),
                 _ => throw new ArgumentException()
             };
@@ -184,11 +202,53 @@ namespace EndlessClient.Rendering.Map
                     : Rectangle.Empty;
         }
 
-        private Rectangle GetNPCRendererArea(int npcIndex)
+        private Rectangle GetNPCRendererArea(DomainNPC npc)
         {
-            return _npcRendererProvider.NPCRenderers.ContainsKey(npcIndex)
-                ? _npcRendererProvider.NPCRenderers[npcIndex].DrawArea
-                : Rectangle.Empty;
+            if (!_npcRendererProvider.NPCRenderers.TryGetValue(npc.Index, out var renderer))
+                return Rectangle.Empty;
+
+            if (!IsDialogNpc(npc))
+                return renderer.DrawArea;
+
+            var spriteArea = renderer.DrawArea;
+            spriteArea.Inflate(DialogNpcClickBoundsPad, DialogNpcClickBoundsPad);
+
+            var foot = _gridDrawCoordinateCalculator
+                .CalculateBaseLayerDrawCoordinatesFromGridUnits(npc.X, npc.Y);
+            var footingColumn = new Rectangle(
+                (int)foot.X - DialogNpcFootingHalfWidth,
+                (int)foot.Y - DialogNpcFootingHeight,
+                DialogNpcFootingHalfWidth * 2,
+                DialogNpcFootingHeight + DialogNpcFootingBelow);
+
+            return Rectangle.Union(spriteArea, footingColumn);
+        }
+
+        private bool IsDialogNpc(DomainNPC npc)
+        {
+            if (_enfFileProvider?.ENFFile == null)
+                return false;
+
+            try
+            {
+                return _enfFileProvider.ENFFile[npc.ID].Type switch
+                {
+                    NPCType.Shop or
+                    NPCType.Quest or
+                    NPCType.Skills or
+                    NPCType.Bank or
+                    NPCType.Inn or
+                    NPCType.Law or
+                    NPCType.Priest or
+                    NPCType.Barber or
+                    NPCType.Guild => true,
+                    _ => false
+                };
+            }
+            catch (System.Collections.Generic.KeyNotFoundException)
+            {
+                return false;
+            }
         }
 
         private Rectangle GetObjectBounds(IMapEntity entity)
@@ -216,7 +276,7 @@ namespace EndlessClient.Rendering.Map
 
         private bool HandleNPCClick(DomainNPC n, Point currentMousePosition)
         {
-            if (!_npcRendererProvider.NPCRenderers.TryGetValue(n.Index, out var renderer))
+            if (!_npcRendererProvider.NPCRenderers.ContainsKey(n.Index))
                 return false;
 
             if (_spellSlotDataProvider.SpellIsPrepared)
@@ -225,8 +285,8 @@ namespace EndlessClient.Rendering.Map
                 return true;
             }
 
-            // Click box = drawn NPC sprite (DrawArea). Opens shop/quest/etc.
-            if (renderer.IsClickablePixel(currentMousePosition))
+            // Shop and skill use the same padded footing column as quest NPCs.
+            if (GetNPCRendererArea(n).Contains(currentMousePosition))
             {
                 _npcInteractionController.ShowNPCDialog(n);
                 return true;

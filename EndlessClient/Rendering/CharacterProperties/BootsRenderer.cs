@@ -12,18 +12,39 @@ namespace EndlessClient.Rendering.CharacterProperties
     public class BootsRenderer : BaseCharacterPropertyRenderer
     {
         private readonly ISpriteSheet _bootsSheet;
+        private readonly ISpriteSheet _skinSheet;
+        private readonly SkinRenderLocationCalculator _skinRenderLocationCalculator;
+
+        // Extra pixels after boots are locked to the visible body. Positive X is right, positive Y is down.
+        // East stays at 7 right. South is 13 pixels left of that.
+        private const int SitEquipmentNudgeY = 0;
+        private int SitEquipmentNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -6 : 7;
 
         public override bool CanRender => _bootsSheet.HasTexture && _renderProperties.BootsGraphic != 0;
 
         public BootsRenderer(CharacterRenderProperties renderProperties,
-                             ISpriteSheet bootsSheet)
+                             ISpriteSheet bootsSheet,
+                             ISpriteSheet skinSheet)
             : base(renderProperties)
         {
             _bootsSheet = bootsSheet;
+            _skinSheet = skinSheet;
+            _skinRenderLocationCalculator = new SkinRenderLocationCalculator(_renderProperties);
         }
 
         public override void Render(SpriteBatch spriteBatch, Rectangle parentCharacterDrawArea, WeaponMetadata weaponMetadata)
         {
+            if (_renderProperties.SitState != SitState.Standing)
+            {
+                var skinLoc = _skinRenderLocationCalculator.CalculateDrawLocationOfCharacterSkin(
+                    _skinSheet.SourceRectangle, parentCharacterDrawArea, weaponMetadata.Ranged);
+                if (SitLayerAlign.TryAlignToSkin(_bootsSheet, _skinSheet, skinLoc, ShouldFlip, pinToHead: false, out var sitLoc))
+                {
+                    Render(spriteBatch, _bootsSheet, sitLoc + new Vector2(SitEquipmentNudgeX, SitEquipmentNudgeY));
+                    return;
+                }
+            }
+
             var offsets = GetOffsets(parentCharacterDrawArea, weaponMetadata.Ranged);
             var drawLoc = new Vector2(parentCharacterDrawArea.X + offsets.X,
                                       // Center the Y coordinate over the bottom half of the character sprite

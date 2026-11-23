@@ -11,14 +11,17 @@ namespace EndlessClient.Rendering.Factories
         private readonly IEndlessGameProvider _endlessGameProvider;
         private readonly INativeGraphicsManager _nativeGraphicsManager;
         private readonly ICharacterRendererProvider _characterRendererProvider;
+        private readonly IClientWindowSizeProvider _clientWindowSizeProvider;
 
         public HealthBarRendererFactory(IEndlessGameProvider endlessGameProvider,
                                         INativeGraphicsManager nativeGraphicsManager,
-                                        ICharacterRendererProvider characterRendererProvider)
+                                        ICharacterRendererProvider characterRendererProvider,
+                                        IClientWindowSizeProvider clientWindowSizeProvider)
         {
             _endlessGameProvider = endlessGameProvider;
             _nativeGraphicsManager = nativeGraphicsManager;
             _characterRendererProvider = characterRendererProvider;
+            _clientWindowSizeProvider = clientWindowSizeProvider;
         }
 
         public IHealthBarRenderer CreateHealthBarRenderer(IMapActor parentReference)
@@ -27,6 +30,7 @@ namespace EndlessClient.Rendering.Factories
                 _endlessGameProvider,
                 _nativeGraphicsManager,
                 _characterRendererProvider,
+                _clientWindowSizeProvider,
                 parentReference);
         }
     }

@@ -10,6 +10,10 @@ namespace EndlessClient.Rendering.CharacterProperties
     {
         private readonly CharacterRenderProperties _renderProperties;
 
+        // Sit hair slide. Negative X is left on screen.
+        // East stays at 6 left. South is 2 pixels right of that.
+        private int SitHairNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -4 : -6;
+
         public HairRenderLocationCalculator(CharacterRenderProperties renderProperties)
         {
             _renderProperties = renderProperties;
@@ -49,28 +53,55 @@ namespace EndlessClient.Rendering.CharacterProperties
         /// Positions hair relative to the already-computed sitting skin location so hair
         /// stays on the head when equipment/skin use bottom-aligned sit sprites.
         /// </summary>
-        public Vector2 CalculateDrawLocationOfCharacterHairFromSkin(Rectangle hairRectangle, Rectangle skinRectangle, Vector2 skinDrawLocation)
+        public Vector2 CalculateDrawLocationOfCharacterHairFromSkin(
+            Rectangle hairRectangle,
+            Rectangle skinRectangle,
+            Vector2 skinDrawLocation,
+            int skinOpaqueTopY = -1,
+            int hairOpaqueTopY = -1,
+            int skinOpaqueCenterX = -1,
+            int hairOpaqueCenterX = -1)
         {
             var isFlipped = _renderProperties.IsFacing(EODirection.Up, EODirection.Right);
 
-            // Center hair on the skin sprite horizontally, with the same X tweaks used before.
-            var resX = -(float)Math.Floor(Math.Abs((float)hairRectangle.Width - skinRectangle.Width) / 2) - 1;
-            resX -= 3;
-
-            if (_renderProperties.SitState == SitState.Floor &&
-                _renderProperties.IsFacing(EODirection.Left, EODirection.Up))
+            float resX;
+            if (skinOpaqueCenterX >= 0 && hairOpaqueCenterX >= 0)
             {
-                resX += _renderProperties.IsFacing(EODirection.Left) ? 2 : -2;
+                // Align opaque body midpoints in source space. Both skin and hair FlipHorizontally
+                // together for Up/Right, so source-space alignment stays correct when flipped.
+                resX = skinOpaqueCenterX - hairOpaqueCenterX;
+            }
+            else
+            {
+                resX = -(float)Math.Floor(Math.Abs((float)hairRectangle.Width - skinRectangle.Width) / 2) - 1;
             }
 
-            // Sitting skin sheets keep transparent padding above the head; place hair near the
-            // top of the opaque sit body rather than at the top of the source rectangle.
-            var headOffsetY = _renderProperties.SitState == SitState.Floor
-                ? (_renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 16 : 18) + _renderProperties.Gender
-                : (_renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 0 : 2) + _renderProperties.Gender;
+            // Small direction nudges — sit heads are not perfectly centered in the cell.
+            if (_renderProperties.IsFacing(EODirection.Left))
+                resX += 1;
+            else if (_renderProperties.IsFacing(EODirection.Down))
+                resX += 2;
+            else if (_renderProperties.IsFacing(EODirection.Right))
+                resX -= 1;
+
+            float headOffsetY;
+            if (skinOpaqueTopY >= 0)
+            {
+                // Align hair's first opaque row to the sit scalp. Hair sheets pad above the
+                // spikes — account for that pad, but do NOT add a large extra upward bias
+                // (that left bald crown exposed while hair floated above/left of the neck).
+                var hairPad = hairOpaqueTopY >= 0 ? hairOpaqueTopY : 0;
+                headOffsetY = skinOpaqueTopY - hairPad - 3 - _renderProperties.Gender;
+            }
+            else
+            {
+                headOffsetY = _renderProperties.SitState == SitState.Floor
+                    ? (_renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 16 : 18) + _renderProperties.Gender
+                    : (_renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 0 : 2) + _renderProperties.Gender;
+            }
 
             var flippedOffset = isFlipped ? 2 : 0;
-            return skinDrawLocation + new Vector2(resX + flippedOffset, headOffsetY);
+            return skinDrawLocation + new Vector2(resX + flippedOffset + SitHairNudgeX, headOffsetY);
         }
     }
 }

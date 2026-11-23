@@ -12,7 +12,9 @@ namespace EndlessClient.Rendering.CharacterProperties
     public class ShieldRenderer : BaseCharacterPropertyRenderer
     {
         private readonly ISpriteSheet _shieldSheet;
+        private readonly ISpriteSheet _skinSheet;
         private readonly bool _isShieldOnBack;
+        private readonly SkinRenderLocationCalculator _skinRenderLocationCalculator;
 
         public override bool CanRender => _shieldSheet.HasTexture && _renderProperties.ShieldGraphic != 0;
 
@@ -24,15 +26,36 @@ namespace EndlessClient.Rendering.CharacterProperties
 
         public ShieldRenderer(CharacterRenderProperties renderProperties,
                               ISpriteSheet shieldSheet,
+                              ISpriteSheet skinSheet,
                               bool isShieldOnBack)
             : base(renderProperties)
         {
             _shieldSheet = shieldSheet;
+            _skinSheet = skinSheet;
             _isShieldOnBack = isShieldOnBack;
+            _skinRenderLocationCalculator = new SkinRenderLocationCalculator(_renderProperties);
         }
 
         public override void Render(SpriteBatch spriteBatch, Rectangle parentCharacterDrawArea, WeaponMetadata weaponMetadata)
         {
+            if (_renderProperties.SitState != SitState.Standing)
+            {
+                var skinLoc = _skinRenderLocationCalculator.CalculateDrawLocationOfCharacterSkin(
+                    _skinSheet.SourceRectangle, parentCharacterDrawArea, weaponMetadata.Ranged);
+                if (_isShieldOnBack &&
+                    SitLayerAlign.TryAlignToSkin(_shieldSheet, _skinSheet, skinLoc, ShouldFlip, pinToHead: false, out var sitLoc))
+                {
+                    Render(spriteBatch, _shieldSheet, sitLoc);
+                    return;
+                }
+
+                // Held shields used the standing draw box, so they stayed put while the body sat down.
+                var skinSize = _skinSheet.SourceRectangle;
+                var sitOffsets = GetOffsets(new Rectangle(0, 0, skinSize.Width, skinSize.Height), weaponMetadata.Ranged);
+                Render(spriteBatch, _shieldSheet, skinLoc + sitOffsets);
+                return;
+            }
+
             var offsets = GetOffsets(parentCharacterDrawArea, weaponMetadata.Ranged);
             var drawLoc = new Vector2(parentCharacterDrawArea.X + offsets.X, parentCharacterDrawArea.Y + offsets.Y);
             Render(spriteBatch, _shieldSheet, drawLoc);

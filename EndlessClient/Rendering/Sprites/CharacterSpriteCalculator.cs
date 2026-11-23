@@ -302,13 +302,19 @@ namespace EndlessClient.Rendering.Sprites
 
         public ISpriteSheet GetSkinTexture(CharacterRenderProperties characterRenderProperties)
         {
-            // Vanilla EO uses 7 race rows. Custom packs may add rows; prefer exact cell height 58 when the sheet divides evenly.
-            const int VanillaSheetRows = 7;
-            const int PreferredStandingCellHeight = 58;
             var sheetColumns = 4;
             var gfxNum = 1;
+            var sitting = characterRenderProperties.SitState != SitState.Standing;
 
-            if (characterRenderProperties.CurrentAction == CharacterActionState.Walking && characterRenderProperties.RenderWalkFrame > 0)
+            // SitState is the source of truth — same as armor/boots. Walk/attack/spell
+            // must not win while sitting: a stale walk frame on a 4-column sit sheet
+            // shifts X into the next pose and leaves a scrap "extra knee" on the lap.
+            if (sitting)
+            {
+                if (characterRenderProperties.SitState == SitState.Floor) gfxNum = 6;
+                else if (characterRenderProperties.SitState == SitState.Chair) gfxNum = 5;
+            }
+            else if (characterRenderProperties.CurrentAction == CharacterActionState.Walking && characterRenderProperties.RenderWalkFrame > 0)
             {
                 gfxNum = 2;
                 sheetColumns = 16;
@@ -329,51 +335,49 @@ namespace EndlessClient.Rendering.Sprites
             {
                 gfxNum = 4;
             }
-            else if (characterRenderProperties.SitState != SitState.Standing)
-            {
-                if (characterRenderProperties.SitState == SitState.Floor) gfxNum = 6;
-                else if (characterRenderProperties.SitState == SitState.Chair) gfxNum = 5;
-            }
 
             var texture = _gfxManager.TextureFromResource(GFXTypes.SkinSprites, gfxNum, true);
 
             var rotated = characterRenderProperties.Direction == EODirection.Left ||
                           characterRenderProperties.Direction == EODirection.Up;
 
-            // Standing, walk, and attack sheets all stack races vertically. Custom packs
-            // often keep 58px rows but add races — using vanilla's 7 rows then makes each
-            // "cell" span multiple races (boots floating above the head, other skins at the feet).
-            var sheetRows = VanillaSheetRows;
-            if (texture.Height % PreferredStandingCellHeight == 0)
-            {
-                sheetRows = System.Math.Max(1, texture.Height / PreferredStandingCellHeight);
-            }
+            // Standing, walk, attack, and sit sheets all stack races vertically. Custom packs
+            // often keep 58px standing rows but add races — sit sheets may use a shorter
+            // cell height with the same race count, so derive rows from the standing pack.
+            var standingTexture = _gfxManager.TextureFromResource(GFXTypes.SkinSprites, 1, true);
+            var sheetRows = GetRaceRowCountForSheet(texture.Height, GetRaceRowCount(standingTexture.Height));
 
             var heightDelta = System.Math.Max(1, texture.Height / sheetRows);
             var widthDelta = System.Math.Max(1, texture.Width / sheetColumns);
             var sectionDelta = texture.Width / 4;
 
-            var walkExtra = characterRenderProperties.RenderWalkFrame > 0 ? widthDelta * (characterRenderProperties.RenderWalkFrame - 1) : 0;
-            walkExtra = !BowIsEquipped(characterRenderProperties) && characterRenderProperties.RenderAttackFrame > 0 ? widthDelta * (characterRenderProperties.RenderAttackFrame - 1) : walkExtra;
+            var walkExtra = 0;
+            if (!sitting)
+            {
+                walkExtra = characterRenderProperties.RenderWalkFrame > 0 ? widthDelta * (characterRenderProperties.RenderWalkFrame - 1) : 0;
+                walkExtra = !BowIsEquipped(characterRenderProperties) && characterRenderProperties.RenderAttackFrame > 0
+                    ? widthDelta * (characterRenderProperties.RenderAttackFrame - 1)
+                    : walkExtra;
 
-            // Fix offsets for skins - the source rectangles are not at an evenly spaced interval
-            if (characterRenderProperties.Gender == 1)
-            {
-                if (characterRenderProperties.CurrentAction == CharacterActionState.Walking && !rotated)
+                // Fix offsets for skins - the source rectangles are not at an evenly spaced interval
+                if (characterRenderProperties.Gender == 1)
                 {
-                    walkExtra += 1;
+                    if (characterRenderProperties.CurrentAction == CharacterActionState.Walking && !rotated)
+                    {
+                        walkExtra += 1;
+                    }
+                    else if (characterRenderProperties.CurrentAction == CharacterActionState.Attacking &&
+                             characterRenderProperties.RenderAttackFrame == 1)
+                    {
+                        // This condition needs some shifting, but this must be done in SkinRenderLocationCalculator since it is a shift of the loaded sprite
+                    }
                 }
-                else if (characterRenderProperties.CurrentAction == CharacterActionState.Attacking &&
-                         characterRenderProperties.RenderAttackFrame == 1)
+                else if (characterRenderProperties.Gender == 0)
                 {
-                    // This condition needs some shifting, but this must be done in SkinRenderLocationCalculator since it is a shift of the loaded sprite
-                }
-            }
-            else if (characterRenderProperties.Gender == 0)
-            {
-                if (characterRenderProperties.CurrentAction == CharacterActionState.Attacking && characterRenderProperties.RenderAttackFrame > 0)
-                {
-                    walkExtra += 1;
+                    if (characterRenderProperties.CurrentAction == CharacterActionState.Attacking && characterRenderProperties.RenderAttackFrame > 0)
+                    {
+                        walkExtra += 1;
+                    }
                 }
             }
 
@@ -414,21 +418,35 @@ namespace EndlessClient.Rendering.Sprites
                 return new EmptySpriteSheet();
             }
 
-            //14 rows (7 female - 7 male) / 11 columns
-            const int ROWS = 14;
+            // Face sheet layout: female races in the top half, male races in the bottom half,
+            // 11 emote columns. Vanilla has 7 races per gender (14px rows → 14 rows total).
+            const int VanillaRacesPerGender = 7;
+            const int PreferredFaceCellHeight = 14;
             const int COLS = 11;
 
             var texture = _gfxManager.TextureFromResource(GFXTypes.SkinSprites, 8, true);
+            var genderHalfHeight = System.Math.Max(1, texture.Height / 2);
+
+            // Slice by the face cell height (14px), NOT by the body skin race count.
+            // Coupling faces to body races is wrong when the body pack adds races but the
+            // face sheet stays vanilla: e.g. half=98 and skinRaces=14 → 7px "cells" that
+            // sample body-looking scraps from neighboring face rows into the face slot.
+            var racesPerGender = VanillaRacesPerGender;
+            if (genderHalfHeight % PreferredFaceCellHeight == 0)
+            {
+                racesPerGender = System.Math.Max(1, genderHalfHeight / PreferredFaceCellHeight);
+            }
 
             var widthDelta = System.Math.Max(1, texture.Width / COLS);
-            var heightDelta = System.Math.Max(1, texture.Height / ROWS);
+            var heightDelta = System.Math.Max(1, genderHalfHeight / racesPerGender);
             var gender = System.Math.Clamp(characterRenderProperties.Gender, 0, 1);
-            var race = System.Math.Clamp(characterRenderProperties.Race, 0, (ROWS / 2) - 1);
-            var genderOffset = texture.Height / 2 * gender;
-            //'playful' is the last face in the gfx (ndx 10), even though it has enum value of 14 (ndx 13)
-            var emote = characterRenderProperties.Emote == Emote.Playful ||
-                        characterRenderProperties.Emote == Emote.Drunk
-                        ? 10 : (int)characterRenderProperties.Emote - 1;
+            var race = System.Math.Clamp(characterRenderProperties.Race, 0, racesPerGender - 1);
+            var genderOffset = genderHalfHeight * gender;
+
+            // Face columns follow Emote values (Happy=col0 … Embarassed=col9), with
+            // Playful/Drunk sharing the last column. Do not use EmoteSpriteType order —
+            // that atlas is only for the overhead bubble.
+            var emote = GetFaceEmoteColumn(characterRenderProperties.Emote);
 
             var sourceRectangle = new Rectangle(widthDelta * emote, heightDelta * race + genderOffset, widthDelta, heightDelta);
 
@@ -457,6 +475,62 @@ namespace EndlessClient.Rendering.Sprites
             var emoteRect = new Rectangle(startX, 0, eachFrame, emoteTexture.Height);
 
             return new SpriteSheet(emoteTexture, emoteRect);
+        }
+
+        // Vanilla EO uses 7 race rows. Custom packs often keep 58px rows but add races.
+        private const int VanillaSheetRows = 7;
+        private const int PreferredStandingCellHeight = 58;
+        // Sit cells are shorter than standing; reject scrap sizes when a taller
+        // standing pack would otherwise divide an unexpanded sit sheet evenly.
+        private const int MinReasonableSkinCellHeight = 30;
+
+        private static int GetRaceRowCount(int textureHeight)
+        {
+            if (textureHeight % PreferredStandingCellHeight == 0)
+                return System.Math.Max(1, textureHeight / PreferredStandingCellHeight);
+
+            return VanillaSheetRows;
+        }
+
+        private static int GetRaceRowCountForSheet(int textureHeight, int standingRaceCount)
+        {
+            // Prefer native 58px race rows when present. An unexpanded sit sheet
+            // (e.g. 7×58) is evenly divisible by a taller standing pack (14), which
+            // would invent 14×29 half-cells — sliced torsos / floating knee scraps.
+            if (textureHeight % PreferredStandingCellHeight == 0)
+                return System.Math.Max(1, textureHeight / PreferredStandingCellHeight);
+
+            if (standingRaceCount > 0 && textureHeight % standingRaceCount == 0)
+            {
+                var cellHeight = textureHeight / standingRaceCount;
+                if (cellHeight >= MinReasonableSkinCellHeight &&
+                    cellHeight * 2 != PreferredStandingCellHeight)
+                    return standingRaceCount;
+            }
+
+            return GetRaceRowCount(textureHeight);
+        }
+
+        private static int GetFaceEmoteColumn(Emote emote)
+        {
+            // Mirror the historic Emote-1 mapping with an explicit table so new emote
+            // values cannot silently shift face columns.
+            switch (emote)
+            {
+                case Emote.Happy: return 0;
+                case Emote.Depressed: return 1;
+                case Emote.Sad: return 2;
+                case Emote.Angry: return 3;
+                case Emote.Confused: return 4;
+                case Emote.Surprised: return 5;
+                case Emote.Hearts: return 6;
+                case Emote.Moon: return 7;
+                case Emote.Suicidal: return 8;
+                case Emote.Embarassed: return 9;
+                case Emote.Drunk:
+                case Emote.Playful: return 10;
+                default: return 0;
+            }
         }
 
         private int GetBaseBootGraphic(int bootsGraphic)

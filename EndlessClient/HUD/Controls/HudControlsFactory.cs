@@ -922,7 +922,7 @@ namespace EndlessClient.HUD.Controls
         {
             var chatTextBox = new ChatTextBox(_nativeGraphicsManager, _clientWindowSizeRepository, _contentProvider, _chatModeCalculator)
             {
-                Text = "",
+                // Font is not loaded until Initialize. Setting Text here measures the string and crashes LOGIN.
                 Selected = true,
                 Visible = true,
                 DrawOrder = HUD_CONTROL_LAYER,
@@ -947,7 +947,7 @@ namespace EndlessClient.HUD.Controls
         private UnknownEntitiesRequester CreateUnknownEntitiesRequester()
         {
             return new UnknownEntitiesRequester(_endlessGameProvider, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository, _currentMapStateRepository,
-                _npcRendererProvider, _characterRendererProvider, _unknownEntitiesRequestActions);
+                _unknownEntitiesRequestActions);
         }
 
         private StatusBarLabel CreateStatusLabel()

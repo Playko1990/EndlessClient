@@ -42,12 +42,15 @@ namespace EndlessClient.Rendering.NPC
         private int _fadeAwayAlpha;
         private bool _isDying, _isBlankSprite;
 
-        // Opaque-body mid-X / top-Y within the current frame (cached per frame/direction).
+        // Opaque body bounds within the current drawn frame (cached per frame/direction).
         private int _opaqueCenterInFrame = -1;
-        private int _opaqueTopInFrame;
-        private NPCFrame _opaqueCenterFrame;
-        private EODirection _opaqueCenterDirection;
-        private int _opaqueCenterGraphic = -1;
+        private int _opaqueTopInFrame = 0;
+        private Color[] _drawnFramePixels = Array.Empty<Color>();
+        private int _drawnFrameWidth;
+        private int _drawnFrameHeight;
+        private NPCFrame _opaqueBoundsFrame;
+        private EODirection _opaqueBoundsDirection;
+        private int _opaqueBoundsGraphic = -1;
 
         private XNALabel _nameLabel;
         private IChatBubble _chatBubble;
@@ -110,11 +113,11 @@ namespace EndlessClient.Rendering.NPC
         {
             UpdateDrawAreas();
 
+            // AutoSize + TopLeft: text draws at DrawPosition. Centering is done in GetNameLabelPosition.
             _nameLabel = new XNALabel(Constants.FontSize08pt5)
             {
                 Visible = false,
-                TextWidth = 89,
-                TextAlign = LabelAlignment.MiddleCenter,
+                TextAlign = LabelAlignment.TopLeft,
                 ForeColor = Color.White,
                 AutoSize = true,
                 Text = _enfFileProvider.ENFFile[NPC.ID].Name,
@@ -151,7 +154,11 @@ namespace EndlessClient.Rendering.NPC
             UpdateDeadState();
             DrawToRenderTarget();
 
-            var currentMousePosition = _userInputProvider.CurrentMouseState.Position;
+            var screenMouse = _userInputProvider.CurrentMouseState.Position;
+            var currentMousePosition = WorldCamera.ScreenToWorld(
+                screenMouse.ToVector2(),
+                _clientWindowSizeProvider.Width,
+                _clientWindowSizeProvider.Height).ToPoint();
 
             if (DrawArea.Contains(currentMousePosition))
             {
@@ -171,8 +178,24 @@ namespace EndlessClient.Rendering.NPC
 
         public bool IsClickablePixel(Point currentMousePosition)
         {
-            // Click box matches the drawn NPC sprite size (same for every facing).
-            return DrawArea.Contains(currentMousePosition);
+            if (_isBlankSprite || !_npcRenderTarget.Bounds.Contains(currentMousePosition))
+                return true;
+
+            if (_drawnFrameWidth <= 0 || _drawnFrameHeight <= 0 || _drawnFramePixels.Length == 0)
+                return true;
+
+            var adjustedPos = currentMousePosition - DrawArea.Location;
+            if (adjustedPos.X < 0 || adjustedPos.Y < 0 ||
+                adjustedPos.X >= _drawnFrameWidth || adjustedPos.Y >= _drawnFrameHeight)
+                return false;
+
+            // Sprite is FlipHorizontally for Up/Right — mirror pick X into source texels.
+            var srcX = NPC.IsFacing(EODirection.Up, EODirection.Right)
+                ? _drawnFrameWidth - 1 - adjustedPos.X
+                : adjustedPos.X;
+
+            var index = adjustedPos.Y * _drawnFrameWidth + srcX;
+            return index < _drawnFramePixels.Length && _drawnFramePixels[index].A > 0;
         }
 
         public void DrawToSpriteBatch(SpriteBatch spriteBatch)
@@ -254,14 +277,14 @@ namespace EndlessClient.Rendering.NPC
 
             var horizontalOffset = metaData.OffsetX * (NPC.IsFacing(EODirection.Down, EODirection.Left) ? -1 : 1);
 
-            // EO NPC frames are bottom-aligned with empty padding above the art. Center HP
-            // on opaque body pixels so bars sit over the animal, not the padded frame / player.
+            // Names/HP must track the opaque sprite body. Frame Width/2 sits on the tile
+            // foot line; left-padded animals (bird/goat) then show the label a tile away.
             EnsureOpaqueBounds(data.Graphic, frameTexture);
             HorizontalCenter = DrawArea.X + _opaqueCenterInFrame;
 
-            // NameLabelY is refreshed in GetNameLabelPosition from the sprite top.
-            // Keep a sensible default here for HP bars / chat bubbles before the label exists.
-            NameLabelY = OpaqueSpriteTop - 12 - metaData.NameLabelOffset;
+            // Default for HP/chat before the label measures itself — above opaque head.
+            // NameLabelOffset is not applied; it was authored for the old tile baseline.
+            NameLabelY = DrawArea.Y + _opaqueTopInFrame - 12;
 
             EffectTargetArea = DrawArea.WithSize(DrawArea.Width + horizontalOffset * 2, DrawArea.Height);
         }
@@ -274,65 +297,74 @@ namespace EndlessClient.Rendering.NPC
         private void EnsureOpaqueBounds(int graphic, Texture2D frameTexture)
         {
             if (_opaqueCenterInFrame >= 0
-                && _opaqueCenterGraphic == graphic
-                && _opaqueCenterFrame == NPC.Frame
-                && _opaqueCenterDirection == NPC.Direction)
+                && _opaqueBoundsGraphic == graphic
+                && _opaqueBoundsFrame == NPC.Frame
+                && _opaqueBoundsDirection == NPC.Direction)
                 return;
 
-            _opaqueCenterGraphic = graphic;
-            _opaqueCenterFrame = NPC.Frame;
-            _opaqueCenterDirection = NPC.Direction;
+            var flipped = NPC.IsFacing(EODirection.Up, EODirection.Right);
+            // Sample the texture that is actually drawn (per-direction frame), not the
+            // Down-only sprite cache — mismatched sizes fell back to Width/2 and put
+            // labels on the tile instead of the animal.
+            CacheDrawnFramePixels(frameTexture);
+            GetOpaqueBounds(_drawnFramePixels, _drawnFrameWidth, _drawnFrameHeight, flipped,
+                out _opaqueCenterInFrame, out _opaqueTopInFrame);
+            _opaqueBoundsGraphic = graphic;
+            _opaqueBoundsFrame = NPC.Frame;
+            _opaqueBoundsDirection = NPC.Direction;
+        }
 
+        private void CacheDrawnFramePixels(Texture2D frameTexture)
+        {
             var w = frameTexture?.Width ?? 0;
             var h = frameTexture?.Height ?? 0;
-            // Frames are bottom-aligned (~23px feet inset). If alpha scan fails, park near the body.
-            var fallbackTop = Math.Max(0, h - 48);
-            var fallbackMid = Math.Max(0, w / 2);
+            _drawnFrameWidth = w;
+            _drawnFrameHeight = h;
 
-            if (frameTexture == null || w <= 0 || h <= 0)
+            if (w <= 0 || h <= 0 || frameTexture == null)
             {
-                _opaqueCenterInFrame = fallbackMid;
-                _opaqueTopInFrame = fallbackTop;
+                _drawnFramePixels = Array.Empty<Color>();
                 return;
             }
 
-            var pixels = new Color[w * h];
-            frameTexture.GetData(pixels);
+            if (_drawnFramePixels.Length != w * h)
+                _drawnFramePixels = new Color[w * h];
+
+            frameTexture.GetData(_drawnFramePixels);
+        }
+
+        private static void GetOpaqueBounds(Color[] pixels, int w, int h, bool flipped, out int centerX, out int topY)
+        {
+            centerX = Math.Max(0, w / 2);
+            topY = 0;
+
+            if (w <= 0 || h <= 0 || pixels == null || pixels.Length < w * h)
+                return;
 
             var minX = w;
             var maxX = -1;
             var minY = h;
-            var maxY = -1;
-            // Stricter alpha so faint sheet noise doesn't count as the whole frame.
-            const byte AlphaCut = 32;
             for (int y = 0; y < h; y++)
             {
                 var row = y * w;
                 for (int x = 0; x < w; x++)
                 {
-                    if (pixels[row + x].A < AlphaCut)
+                    if (pixels[row + x].A == 0)
                         continue;
 
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;
                     if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
                 }
             }
 
-            if (maxX < minX || maxY < minY)
-            {
-                _opaqueCenterInFrame = fallbackMid;
-                _opaqueTopInFrame = fallbackTop;
+            if (maxX < minX)
                 return;
-            }
 
             var mid = (minX + maxX + 1) / 2;
-            _opaqueTopInFrame = minY;
-
-            // Draw flips Left/Down=None, Up/Right=FlipHorizontally — mirror opaque mid to match art.
-            var flipped = NPC.IsFacing(EODirection.Up, EODirection.Right);
-            _opaqueCenterInFrame = flipped ? w - mid : mid;
+            // Draw uses FlipHorizontally for Up/Right — mirror opaque center to match on-screen art.
+            centerX = flipped ? w - mid : mid;
+            topY = minY < h ? minY : 0;
         }
 
         private void UpdateStandingFrameAnimation()
@@ -395,13 +427,22 @@ namespace EndlessClient.Rendering.NPC
 
         private Vector2 GetNameLabelPosition()
         {
-            // Match CharacterRenderer: park the label just above the sprite top, centered
-            // on the NPC. The old tile (X-1,Y-1) baseline drifted with camera/sprite size
-            // and often sat mid-body or away from the animal entirely.
+            // Anchor to opaque sprite bounds. Do NOT apply metadata NameLabelOffset here —
+            // that value was authored for the old tile (X-1,Y-1) baseline and pushes names
+            // far off sprites once Y is already relative to the graphic.
             var labelHeight = (int)(_nameLabel?.ActualHeight ?? 0);
-            var nameHeight = _npcSpriteSheet.GetNPCMetadata(_enfFileProvider.ENFFile[NPC.ID].Graphic).NameLabelOffset;
-            NameLabelY = OpaqueSpriteTop - 12 - labelHeight - nameHeight;
-            return new Vector2(HorizontalCenter - (_nameLabel.ActualWidth / 2f), NameLabelY);
+            var labelWidth = _nameLabel?.ActualWidth ?? 0;
+            // Keep NameLabelY in world pixels (chat bubbles compare it to DrawArea).
+            NameLabelY = DrawArea.Y + _opaqueTopInFrame - 2 - labelHeight;
+
+            // The map is drawn through WorldCamera (zoom 2). Labels are screen-space,
+            // so convert the opaque-sprite anchor or the name drifts toward the window center.
+            var worldAnchor = new Vector2(HorizontalCenter, DrawArea.Y + _opaqueTopInFrame - 2f);
+            var screenAnchor = WorldCamera.WorldToScreen(
+                worldAnchor,
+                _clientWindowSizeProvider.Width,
+                _clientWindowSizeProvider.Height);
+            return new Vector2(screenAnchor.X - labelWidth / 2f, screenAnchor.Y - labelHeight);
         }
 
         protected override void Dispose(bool disposing)

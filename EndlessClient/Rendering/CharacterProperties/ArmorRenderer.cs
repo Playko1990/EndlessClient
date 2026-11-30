@@ -18,16 +18,24 @@ namespace EndlessClient.Rendering.CharacterProperties
         // Pants stay on this nudge. The shirt is the upper half of the same armor frame.
         // East (right) was tuned first. South (down) shifts the shirt 3 pixels right of that.
         // Positive X is right, positive Y is down.
-        private const int SitEquipmentNudgeX = 0;
-        private const int SitPantsNudgeY = -3;
-        private const int SitShirtNudgeY = -4;
-        private int SitShirtNudgeX => _renderProperties.IsFacing(EODirection.Down) ? 2 : -1;
+        private int SitEquipmentNudgeX => _renderProperties.IsFacing(EODirection.Left) ? 1 : 0;
+        // Shoulder seam sits 1 pixel lower in every facing. Shirt stays 1 above pants.
+        private const int SitPantsNudgeY = -2;
+        private const int SitShirtNudgeY = -3;
+        private int SitShirtNudgeX => _renderProperties.IsFacing(EODirection.Down) ? 2
+            : _renderProperties.IsFacing(EODirection.Left) ? 1
+            : -1;
 
         private bool EastChair =>
             _renderProperties.SitState == SitState.Chair && _renderProperties.IsFacing(EODirection.Right);
 
-        private int ShirtNudgeY => EastChair ? SitShirtNudgeY - 4 : SitShirtNudgeY;
-        private int PantsNudgeY => EastChair ? SitPantsNudgeY - 4 : SitPantsNudgeY;
+        // West and north drop the whole clothes sheet 3 pixels. East chair still lifts both pieces.
+        private int ShirtNudgeY => EastChair ? SitShirtNudgeY - 4
+            : _renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? SitShirtNudgeY + 3
+            : SitShirtNudgeY;
+        private int PantsNudgeY => EastChair ? SitPantsNudgeY - 4
+            : _renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? SitPantsNudgeY + 3
+            : SitPantsNudgeY;
 
         public override bool CanRender => _armorSheet.HasTexture && _renderProperties.ArmorGraphic != 0;
 
@@ -45,21 +53,10 @@ namespace EndlessClient.Rendering.CharacterProperties
         {
             if (_renderProperties.SitState != SitState.Standing)
             {
-                // Lock armor to the sit skin the same way hair does. DrawArea-only
-                // bottom-align missed the skin's sit Y nudge, so chair clothes rode up
-                // onto the chin with a bare waist gap.
-                var skinLoc = _skinRenderLocationCalculator.CalculateDrawLocationOfCharacterSkin(
-                    _skinSheet.SourceRectangle, parentCharacterDrawArea, weaponMetadata.Ranged);
-                // Match the visible clothes to the visible body. The armor frame is taller
-                // than the sit skin and has empty pixels under the shirt, so bitmap
-                // bottom-align leaves the clothes high and the waist bare.
-                if (SitLayerAlign.TryAlignToSkin(_armorSheet, _skinSheet, skinLoc, ShouldFlip, pinToHead: false, out var sitLoc))
-                {
-                    RenderSitShirtAndPants(spriteBatch, sitLoc);
-                    return;
-                }
-
-                var drawLoc = skinLoc + GetSitOffsetsRelativeToSkin() + new Vector2(SitEquipmentNudgeX, SitPantsNudgeY);
+                // Stock EndlessClient sit offsets. One armor sheet, no shirt/pants cut,
+                // so the sleeve is not split across two pieces.
+                var sitOffsets = GetStockSitOffsets(parentCharacterDrawArea.Size.ToVector2());
+                var drawLoc = new Vector2(parentCharacterDrawArea.X - 2 + sitOffsets.X, parentCharacterDrawArea.Y + sitOffsets.Y);
                 Render(spriteBatch, _armorSheet, drawLoc);
                 return;
             }
@@ -86,6 +83,20 @@ namespace EndlessClient.Rendering.CharacterProperties
 
             spriteBatch.Draw(_armorSheet.SheetTexture, pantsLoc + new Vector2(0, split), pantsSource,
                 Color.White, 0f, Vector2.Zero, 1f, effect, LayerDepth);
+
+            // Shirt sits above the pants, so the cut leaves a skin-colored strip from the
+            // shoulder across the lap. Repeat the shirt's last row until the pants start.
+            var seam = PantsNudgeY - ShirtNudgeY;
+            if (seam > 0)
+            {
+                var fillSource = new Rectangle(source.X, source.Y + split - 1, source.Width, 1);
+                for (var i = 0; i < seam; i++)
+                {
+                    spriteBatch.Draw(_armorSheet.SheetTexture, shirtLoc + new Vector2(0, split + i), fillSource,
+                        Color.White, 0f, Vector2.Zero, 1f, effect, LayerDepth);
+                }
+            }
+
             spriteBatch.Draw(_armorSheet.SheetTexture, shirtLoc, shirtSource,
                 Color.White, 0f, Vector2.Zero, 1f, effect, LayerDepth);
         }
@@ -122,19 +133,15 @@ namespace EndlessClient.Rendering.CharacterProperties
             return true;
         }
 
-        private Vector2 GetSitOffsetsRelativeToSkin()
+        private Vector2 GetStockSitOffsets(Vector2 parentCharacterSize)
         {
-            var skin = _skinSheet.SourceRectangle;
-            var armor = _armorSheet.SourceRectangle;
-
-            var resX = (float)Math.Floor((skin.Width - armor.Width) / 2f);
-            var resY = skin.Height - armor.Height;
+            var resX = -(float)Math.Floor(Math.Abs(_armorSheet.SourceRectangle.Width - parentCharacterSize.X) / 2);
+            var resY = -(float)Math.Floor(Math.Abs(_armorSheet.SourceRectangle.Height - parentCharacterSize.Y) / 2);
 
             if (_renderProperties.SitState == SitState.Chair)
             {
                 resX -= 1;
-                if (_renderProperties.IsFacing(EODirection.Left, EODirection.Up))
-                    resX += _renderProperties.IsFacing(EODirection.Left) ? 1 : -1;
+                resY += _renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? 2 : 0;
             }
             else
             {
@@ -143,12 +150,7 @@ namespace EndlessClient.Rendering.CharacterProperties
                 resX -= _renderProperties.IsFacing(EODirection.Down, EODirection.Up)
                     ? (2 - _renderProperties.Gender)
                     : _renderProperties.Gender;
-
-                if (_renderProperties.SitState == SitState.Floor &&
-                    _renderProperties.IsFacing(EODirection.Left, EODirection.Up))
-                {
-                    resX += _renderProperties.IsFacing(EODirection.Left) ? 1 : -1;
-                }
+                resY += _renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? 12 : 9;
             }
 
             return new Vector2(resX, resY);

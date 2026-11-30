@@ -16,9 +16,15 @@ namespace EndlessClient.Rendering.CharacterProperties
         private readonly SkinRenderLocationCalculator _skinRenderLocationCalculator;
 
         // Extra pixels after boots are locked to the visible body. Positive X is right, positive Y is down.
-        // East stays at 7 right. South is 13 pixels left of that.
-        private const int SitEquipmentNudgeY = 0;
-        private int SitEquipmentNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -6 : 7;
+        // East stays at 7 right. South is 6 left.
+        // West X is 8 left and 5 up. North X is 8 right and 4 up.
+        private int SitEquipmentNudgeY => _renderProperties.IsFacing(EODirection.Left) ? -5
+            : _renderProperties.IsFacing(EODirection.Up) ? -4
+            : 0;
+        private int SitEquipmentNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -6
+            : _renderProperties.IsFacing(EODirection.Left) ? -8
+            : _renderProperties.IsFacing(EODirection.Up) ? 8
+            : 7;
 
         public override bool CanRender => _bootsSheet.HasTexture && _renderProperties.BootsGraphic != 0;
 
@@ -34,17 +40,6 @@ namespace EndlessClient.Rendering.CharacterProperties
 
         public override void Render(SpriteBatch spriteBatch, Rectangle parentCharacterDrawArea, WeaponMetadata weaponMetadata)
         {
-            if (_renderProperties.SitState != SitState.Standing)
-            {
-                var skinLoc = _skinRenderLocationCalculator.CalculateDrawLocationOfCharacterSkin(
-                    _skinSheet.SourceRectangle, parentCharacterDrawArea, weaponMetadata.Ranged);
-                if (SitLayerAlign.TryAlignToSkin(_bootsSheet, _skinSheet, skinLoc, ShouldFlip, pinToHead: false, out var sitLoc))
-                {
-                    Render(spriteBatch, _bootsSheet, sitLoc + new Vector2(SitEquipmentNudgeX, SitEquipmentNudgeY));
-                    return;
-                }
-            }
-
             var offsets = GetOffsets(parentCharacterDrawArea, weaponMetadata.Ranged);
             var drawLoc = new Vector2(parentCharacterDrawArea.X + offsets.X,
                                       // Center the Y coordinate over the bottom half of the character sprite
@@ -85,23 +80,24 @@ namespace EndlessClient.Rendering.CharacterProperties
             }
             else if (_renderProperties.SitState != SitState.Standing)
             {
-                // Bottom-align sit boot sprites with the sitting body instead of keeping the
-                // standing "lower third" anchor, which leaves boots floating on short sit gfx.
+                // Stock EndlessClient sit boots.
                 resX -= 3;
-                resY = parentCharacterDrawArea.Height - _bootsSheet.SourceRectangle.Height;
-                resY += (_renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? 7 : 5) - _renderProperties.Gender;
+                resY += _renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? -3 : 2;
 
                 if (_renderProperties.SitState == SitState.Floor)
                 {
                     var factor = _renderProperties.IsFacing(EODirection.Left, EODirection.Down) ? -1 : 1;
 
                     if (_renderProperties.Gender == 0)
+                    {
                         resX += (_renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 1 : -1) * factor;
+                        resY += _renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 2 : 3;
+                    }
                     else if (_renderProperties.Gender == 1)
+                    {
                         resX += (_renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? 0 : -1) * factor;
-
-                    if (_renderProperties.IsFacing(EODirection.Left, EODirection.Up))
-                        resY += 1;
+                        resY += 4;
+                    }
                 }
             }
 

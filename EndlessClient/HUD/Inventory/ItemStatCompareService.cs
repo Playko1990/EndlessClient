@@ -82,12 +82,58 @@ namespace EndlessClient.HUD.Inventory
             AddStat(lines, "AGI", hoveredItem.Agi, equipped?.Agi ?? 0, canCompare);
             AddStat(lines, "CON", hoveredItem.Con, equipped?.Con ?? 0, canCompare);
             AddStat(lines, "CHA", hoveredItem.Cha, equipped?.Cha ?? 0, canCompare);
+            AddRequirements(lines, hoveredItem);
 
             // Pets often store combat stats on the matching NPC pub entry, not the item.
             if (lines.Count == 0 || LooksLikePetItem(hoveredItem))
                 TryAddPetNpcStats(lines, hoveredItem);
 
             return lines;
+        }
+
+        private void AddRequirements(List<ItemStatCompareLine> lines, EIFRecord item)
+        {
+            var stats = _characterProvider.MainCharacter.Stats;
+            AddRequirement(lines, "LVL", item.LevelReq, stats[CharacterStat.Level]);
+            AddRequirement(lines, "STR", item.StrReq, stats[CharacterStat.Strength]);
+            AddRequirement(lines, "INT", item.IntReq, stats[CharacterStat.Intelligence]);
+            AddRequirement(lines, "WIS", item.WisReq, stats[CharacterStat.Wisdom]);
+            AddRequirement(lines, "AGI", item.AgiReq, stats[CharacterStat.Agility]);
+            AddRequirement(lines, "CON", item.ConReq, stats[CharacterStat.Constitution]);
+            AddRequirement(lines, "CHA", item.ChaReq, stats[CharacterStat.Charisma]);
+
+            if (item.ClassReq <= 0)
+                return;
+
+            var className = "class " + item.ClassReq;
+            var ecf = _pubFileProvider.ECFFile;
+            if (ecf != null && item.ClassReq <= ecf.Length)
+            {
+                try
+                {
+                    var name = ecf[item.ClassReq].Name;
+                    if (!string.IsNullOrWhiteSpace(name))
+                        className = name;
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                }
+            }
+
+            var classMet = _characterProvider.MainCharacter.ClassID == item.ClassReq;
+            lines.Add(new ItemStatCompareLine(
+                "Requires " + className,
+                classMet ? ItemStatCompareKind.Better : ItemStatCompareKind.Worse));
+        }
+
+        private static void AddRequirement(List<ItemStatCompareLine> lines, string label, int required, int current)
+        {
+            if (required <= 0)
+                return;
+
+            lines.Add(new ItemStatCompareLine(
+                $"Requires {label} {required}",
+                current >= required ? ItemStatCompareKind.Better : ItemStatCompareKind.Worse));
         }
 
         private void TryAddPetNpcStats(List<ItemStatCompareLine> lines, EIFRecord hoveredItem)

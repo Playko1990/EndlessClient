@@ -13,6 +13,7 @@ using EOLib.Graphics;
 using EOLib.Shared;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using Microsoft.Xna.Framework.Input;
 using XNAControls;
 
 namespace EndlessClient.HUD.Panels
@@ -37,6 +38,7 @@ namespace EndlessClient.HUD.Panels
         private readonly HudScaledLabel _levelLabel;
         private readonly HudScaledLabel _availablePointsLabel;
         private readonly List<SkillTreePanelMember> _members;
+        private readonly SkillTreeHoverTip _hoverTip;
         private readonly Texture2D _headerIcon;
 
         private int _cachedAvailablePoints = int.MinValue;
@@ -115,6 +117,9 @@ namespace EndlessClient.HUD.Panels
                 })
                 .ToList();
 
+            _hoverTip = new SkillTreeHoverTip();
+            _hoverTip.SetParentControl(this);
+
             _skillTreeActions.EnsureLoaded();
 
             _ = hudStateActions;
@@ -130,6 +135,7 @@ namespace EndlessClient.HUD.Panels
             foreach (var member in _members)
                 member.Initialize();
 
+            _hoverTip.Initialize();
             RefreshDisplays(force: true);
 
             base.Initialize();
@@ -152,6 +158,7 @@ namespace EndlessClient.HUD.Panels
             if (available <= 0)
                 _confirmedTraining = false;
 
+            UpdateSkillHover();
             base.OnUpdateControl(gameTime);
         }
 
@@ -188,6 +195,28 @@ namespace EndlessClient.HUD.Panels
             var dst = new Rectangle(x, y, size, size);
 
             _spriteBatch.Draw(_headerIcon, dst, Color.White);
+        }
+
+        private void UpdateSkillHover()
+        {
+            if (!Visible)
+            {
+                _hoverTip.Hide();
+                return;
+            }
+
+            var mouse = Mouse.GetState().Position;
+            SkillTreePanelMember hovered = null;
+            foreach (var member in _members)
+            {
+                if (member.DrawAreaWithParentOffset.Contains(mouse))
+                    hovered = member;
+            }
+
+            if (hovered == null)
+                _hoverTip.Hide();
+            else
+                _hoverTip.Show(hovered);
         }
 
         private void RefreshDisplays(bool force)

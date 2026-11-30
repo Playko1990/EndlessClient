@@ -202,6 +202,14 @@ namespace EndlessClient.HUD.SkillTree
             _ => stat.ToString()
         };
 
+        public static string GetHoverInfo(SkillTreeStat stat)
+        {
+            var per = GetBonusAmount(stat, 1);
+            var max = FormatBonusAmount(stat, SkillTreeFormulas.GetMaxRank(stat));
+            var rate = IsFlatBonus(stat) ? $"+{per:0} per point" : $"+{per:0.##}% per point";
+            return $"{GetEffect(stat)} {rate}, up to {max}.";
+        }
+
         public static string FormatBonus(SkillTreeStat stat, int rank)
         {
             if (rank <= 0)
@@ -209,6 +217,27 @@ namespace EndlessClient.HUD.SkillTree
 
             return FormatBonusAmount(stat, rank);
         }
+
+        private static string GetEffect(SkillTreeStat stat) => stat switch
+        {
+            SkillTreeStat.CritChance => "Chance to land a critical hit.",
+            SkillTreeStat.CritDamage => "Critical hits deal more damage.",
+            SkillTreeStat.MoveSpeed => "Walk faster.",
+            SkillTreeStat.AttackSpeed => "Attack faster.",
+            SkillTreeStat.GoldDrop => "More gold from kills.",
+            SkillTreeStat.ExpGain => "More experience from kills.",
+            SkillTreeStat.Luck => "Better chance at rare drops.",
+            SkillTreeStat.MaxHP => "Raises maximum health.",
+            SkillTreeStat.HeavyDamage => "Chance of a heavier hit.",
+            SkillTreeStat.MaxTP => "Raises maximum TP.",
+            SkillTreeStat.SpellAttack => "Stronger spell attacks.",
+            SkillTreeStat.PetDamage => "Your pet deals more damage.",
+            SkillTreeStat.PetHeal => "Your pet heals for more.",
+            SkillTreeStat.InstanceKill => "Chance to instantly finish an enemy.",
+            SkillTreeStat.SpellPower => "Spells deal more damage.",
+            SkillTreeStat.SpellHeal => "Spells heal for more.",
+            _ => "Skill tree bonus."
+        };
 
         private static string FormatBonusAmount(SkillTreeStat stat, int rank)
         {

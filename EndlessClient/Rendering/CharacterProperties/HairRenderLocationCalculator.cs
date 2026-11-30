@@ -12,7 +12,11 @@ namespace EndlessClient.Rendering.CharacterProperties
 
         // Sit hair slide. Negative X is left on screen.
         // East stays at 6 left. South is 2 pixels right of that.
-        private int SitHairNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -4 : -6;
+        // West hair stays with the body. North is 3 left of the previous north value.
+        private int SitHairNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -4
+            : _renderProperties.IsFacing(EODirection.Up) ? -11
+            : _renderProperties.IsFacing(EODirection.Left) ? -3
+            : -6;
 
         public HairRenderLocationCalculator(CharacterRenderProperties renderProperties)
         {
@@ -43,6 +47,27 @@ namespace EndlessClient.Rendering.CharacterProperties
 
                 resY += _renderProperties.IsFacing(EODirection.Up, EODirection.Left) ? 1 : 5;
                 resY -= _renderProperties.IsFacing(EODirection.Right, EODirection.Down) ? _renderProperties.Gender : 0;
+            }
+            else if (_renderProperties.SitState != SitState.Standing)
+            {
+                // Stock EndlessClient sit hair.
+                resX -= 3;
+
+                var floorSitFactor = _renderProperties.SitState == SitState.Floor ? 2 : 1;
+                if (_renderProperties.IsFacing(EODirection.Right, EODirection.Down))
+                {
+                    resY += (9 + _renderProperties.Gender) * floorSitFactor;
+                }
+                else
+                {
+                    if (_renderProperties.SitState == SitState.Floor)
+                    {
+                        resX += _renderProperties.IsFacing(EODirection.Left) ? 2 : -2;
+                        resY -= 1;
+                    }
+
+                    resY += (11 + _renderProperties.Gender) * floorSitFactor;
+                }
             }
 
             var flippedOffset = isFlipped ? 2 : 0;

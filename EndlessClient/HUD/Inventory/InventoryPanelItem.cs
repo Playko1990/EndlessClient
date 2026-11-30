@@ -21,7 +21,7 @@ namespace EndlessClient.HUD.Inventory
 {
     public class InventoryPanelItem : DraggablePanelItem<EIFRecord>
     {
-        private const int MaxStatLines = 12;
+        private const int MaxStatLines = 22;
         private const float TooltipTextScale = 1.1f;
         private const int StatLineHeight = 13; // ~12px line * TooltipTextScale
         private const uint TooltipTextPadX = 4;

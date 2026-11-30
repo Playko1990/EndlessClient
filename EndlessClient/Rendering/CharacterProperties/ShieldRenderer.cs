@@ -38,24 +38,6 @@ namespace EndlessClient.Rendering.CharacterProperties
 
         public override void Render(SpriteBatch spriteBatch, Rectangle parentCharacterDrawArea, WeaponMetadata weaponMetadata)
         {
-            if (_renderProperties.SitState != SitState.Standing)
-            {
-                var skinLoc = _skinRenderLocationCalculator.CalculateDrawLocationOfCharacterSkin(
-                    _skinSheet.SourceRectangle, parentCharacterDrawArea, weaponMetadata.Ranged);
-                if (_isShieldOnBack &&
-                    SitLayerAlign.TryAlignToSkin(_shieldSheet, _skinSheet, skinLoc, ShouldFlip, pinToHead: false, out var sitLoc))
-                {
-                    Render(spriteBatch, _shieldSheet, sitLoc);
-                    return;
-                }
-
-                // Held shields used the standing draw box, so they stayed put while the body sat down.
-                var skinSize = _skinSheet.SourceRectangle;
-                var sitOffsets = GetOffsets(new Rectangle(0, 0, skinSize.Width, skinSize.Height), weaponMetadata.Ranged);
-                Render(spriteBatch, _shieldSheet, skinLoc + sitOffsets);
-                return;
-            }
-
             var offsets = GetOffsets(parentCharacterDrawArea, weaponMetadata.Ranged);
             var drawLoc = new Vector2(parentCharacterDrawArea.X + offsets.X, parentCharacterDrawArea.Y + offsets.Y);
             Render(spriteBatch, _shieldSheet, drawLoc);
@@ -83,16 +65,23 @@ namespace EndlessClient.Rendering.CharacterProperties
                 }
                 else if (_renderProperties.SitState != SitState.Standing)
                 {
-                    // Bottom-align with the sitting body (same approach as armor/skin).
+                    // Stock EndlessClient sit shield, same numbers as hair.
                     resX -= 3;
-                    resY = parentCharacterDrawArea.Height - _shieldSheet.SourceRectangle.Height;
-                    resY += (_renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? 7 : 5) - _renderProperties.Gender;
 
-                    if (_renderProperties.SitState == SitState.Floor &&
-                        _renderProperties.IsFacing(EODirection.Left, EODirection.Up))
+                    var floorSitFactor = _renderProperties.SitState == SitState.Floor ? 2 : 1;
+                    if (_renderProperties.IsFacing(EODirection.Right, EODirection.Down))
                     {
-                        resX += _renderProperties.IsFacing(EODirection.Left) ? 2 : -2;
-                        resY += 1;
+                        resY += (9 + _renderProperties.Gender) * floorSitFactor;
+                    }
+                    else
+                    {
+                        if (_renderProperties.SitState == SitState.Floor)
+                        {
+                            resX += _renderProperties.IsFacing(EODirection.Left) ? 2 : -2;
+                            resY -= 1;
+                        }
+
+                        resY += (11 + _renderProperties.Gender) * floorSitFactor;
                     }
                 }
             }

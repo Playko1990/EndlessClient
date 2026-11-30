@@ -1,5 +1,4 @@
-﻿using System.Linq;
-using AutomaticTypeMapper;
+﻿using AutomaticTypeMapper;
 using EOLib.Domain.Character;
 using EOLib.IO;
 using EOLib.IO.Extensions;
@@ -53,14 +52,21 @@ namespace EOLib.Domain.Item
                     break;
             }
 
-            var reqs = new int[6];
-            var reqNames = new[] { "STR", "INT", "WIS", "AGI", "CON", "CHA" };
-            if ((reqs[0] = itemData.StrReq) > c.Stats[CharacterStat.Strength] || (reqs[1] = itemData.IntReq) > c.Stats[CharacterStat.Intelligence]
-                || (reqs[2] = itemData.WisReq) > c.Stats[CharacterStat.Wisdom] || (reqs[3] = itemData.AgiReq) > c.Stats[CharacterStat.Agility]
-                || (reqs[4] = itemData.ConReq) > c.Stats[CharacterStat.Constitution] || (reqs[5] = itemData.ChaReq) > c.Stats[CharacterStat.Charisma])
+            var reqs = new[]
             {
-                var req = reqs.Select((i, n) => new { Req = n, Ndx = i }).First(x => x.Req > 0);
-                return (ItemEquipResult.StatRequirementNotMet, $" {reqs[req.Ndx]} {reqNames[req.Ndx]}", isAlternateEquipLocation);
+                itemData.StrReq, itemData.IntReq, itemData.WisReq,
+                itemData.AgiReq, itemData.ConReq, itemData.ChaReq
+            };
+            var reqNames = new[] { "STR", "INT", "WIS", "AGI", "CON", "CHA" };
+            var statKeys = new[]
+            {
+                CharacterStat.Strength, CharacterStat.Intelligence, CharacterStat.Wisdom,
+                CharacterStat.Agility, CharacterStat.Constitution, CharacterStat.Charisma
+            };
+            for (var i = 0; i < reqs.Length; i++)
+            {
+                if (reqs[i] > c.Stats[statKeys[i]])
+                    return (ItemEquipResult.StatRequirementNotMet, $" {reqs[i]} {reqNames[i]}", isAlternateEquipLocation);
             }
 
 

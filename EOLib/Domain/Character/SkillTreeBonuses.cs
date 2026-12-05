@@ -73,7 +73,7 @@ namespace EOLib.Domain.Character
                 spellAttackPercent: getRank(SkillTreeStat.SpellAttack) * SkillTreeFormulas.SpellAttackPercentPerRank,
                 petDamage: getRank(SkillTreeStat.PetDamage) * SkillTreeFormulas.PetDamagePerRank,
                 petHeal: getRank(SkillTreeStat.PetHeal) * SkillTreeFormulas.PetHealPerRank,
-                instanceKillPercent: getRank(SkillTreeStat.InstanceKill) * SkillTreeFormulas.InstanceKillPercentPerRank,
+                instanceKillPercent: RankBonus(getRank, SkillTreeStat.InstanceKill, SkillTreeFormulas.InstanceKillPercentPerRank, SkillTreeFormulas.InstanceKillCapPercent),
                 spellPowerPercent: getRank(SkillTreeStat.SpellPower) * SkillTreeFormulas.SpellPowerPercentPerRank,
                 spellHeal: getRank(SkillTreeStat.SpellHeal) * SkillTreeFormulas.SpellHealPerRank);
         }
@@ -144,8 +144,9 @@ namespace EOLib.Domain.Character
         public const int PetHealPerRank = 1;
         public const int PetHealMaxRank = 100;
 
-        // Instance Kill: was 0/50 at +0.2%/pt (10% max) → +0.1%/pt
-        public const double InstanceKillPercentPerRank = 0.1;
+        // Instance Kill: dumbed down to +0.05%/pt (5% max at 100).
+        public const double InstanceKillPercentPerRank = 0.05;
+        public const double InstanceKillCapPercent = 5;
         public const int InstanceKillMaxRank = 100;
 
         // Spell Damage: already 0/100 at +1%/pt

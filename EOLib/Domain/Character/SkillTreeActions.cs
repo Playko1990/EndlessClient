@@ -61,7 +61,6 @@ namespace EOLib.Domain.Character
         public int GetAvailablePoints()
         {
             EnsureLoaded();
-            ReconcileWithServerPoints();
             // SkillPoints is remaining unspent. Server #skill sync consumes from the same pool.
             return Math.Max(0, _characterProvider.MainCharacter.Stats[CharacterStat.SkillPoints]);
         }
@@ -228,8 +227,11 @@ namespace EOLib.Domain.Character
         }
 
         /// <summary>
-        /// Local ranks persist in skilltree.ini. If spent ranks exceed anything the character could
-        /// have earned (level + remaining skill points), treat them as leftover remake data and wipe.
+        /// Wipe remake leftovers only. Do NOT use remaining skill points in the ceiling:
+        /// spending lowers remaining while TotalSpent rises, so level+remaining falsely wiped
+        /// ranks around the halfway mark (~30 with a typical admin starter pack).
+        /// ClearForCharacter already clears ini on character delete; this only catches stale
+        /// ranks that no character of this level could ever have spent.
         /// </summary>
         private void ReconcileWithServerPoints()
         {
@@ -237,10 +239,11 @@ namespace EOLib.Domain.Character
             if (character == null)
                 return;
 
-            var level = character.Stats[CharacterStat.Level];
-            var remaining = character.Stats[CharacterStat.SkillPoints];
-            var earnedCeiling = Math.Max(level, 0) + Math.Max(remaining, 0);
-            if (_skillTreeProvider.TotalSpent <= earnedCeiling)
+            var level = Math.Max(0, character.Stats[CharacterStat.Level]);
+            // Generous lifetime ceiling: enough for a full 0/100 tree several times over
+            // once leveled, and at least 100 for admin-granted starter packs on low levels.
+            var maxEarnable = Math.Max(100, level * SkillTreeFormulas.DefaultMaxRank);
+            if (_skillTreeProvider.TotalSpent <= maxEarnable)
                 return;
 
             _skillTreeRepository.ClearRanks();

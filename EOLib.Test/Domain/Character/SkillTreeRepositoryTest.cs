@@ -42,7 +42,7 @@ namespace EOLib.Test.Domain.Character
             _repository.SetRank(SkillTreeStat.SpellAttack, 10);    // 10 * 0.2 = 2
             _repository.SetRank(SkillTreeStat.PetDamage, 5);
             _repository.SetRank(SkillTreeStat.PetHeal, 6);
-            _repository.SetRank(SkillTreeStat.InstanceKill, 4);    // 4 * 0.1 = 0.4
+            _repository.SetRank(SkillTreeStat.InstanceKill, 4);    // 4 * 0.05 = 0.2
             _repository.SetRank(SkillTreeStat.SpellPower, 3);
             _repository.SetRank(SkillTreeStat.SpellHeal, 4);
 
@@ -61,7 +61,7 @@ namespace EOLib.Test.Domain.Character
             Assert.That(bonuses.SpellAttackPercent, Is.EqualTo(2));
             Assert.That(bonuses.PetDamage, Is.EqualTo(5));
             Assert.That(bonuses.PetHeal, Is.EqualTo(6));
-            Assert.That(bonuses.InstanceKillPercent, Is.EqualTo(0.4).Within(0.0001));
+            Assert.That(bonuses.InstanceKillPercent, Is.EqualTo(0.2).Within(0.0001));
             Assert.That(bonuses.SpellPowerPercent, Is.EqualTo(3));
             Assert.That(bonuses.SpellHeal, Is.EqualTo(8));
         }
@@ -100,7 +100,7 @@ namespace EOLib.Test.Domain.Character
             Assert.That(bonuses.LuckPercent, Is.EqualTo(20));
             Assert.That(bonuses.HeavyDamagePercent, Is.EqualTo(20));
             Assert.That(bonuses.SpellAttackPercent, Is.EqualTo(20));
-            Assert.That(bonuses.InstanceKillPercent, Is.EqualTo(10).Within(0.0001));
+            Assert.That(bonuses.InstanceKillPercent, Is.EqualTo(5).Within(0.0001));
         }
 
         [Test]

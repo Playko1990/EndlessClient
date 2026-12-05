@@ -348,7 +348,7 @@ namespace EndlessClient.HUD.SkillTree
             SkillTreeStat.SpellAttack => rank * SkillTreeFormulas.SpellAttackPercentPerRank,
             SkillTreeStat.PetDamage => rank * SkillTreeFormulas.PetDamagePerRank,
             SkillTreeStat.PetHeal => rank * SkillTreeFormulas.PetHealPerRank,
-            SkillTreeStat.InstanceKill => rank * SkillTreeFormulas.InstanceKillPercentPerRank,
+            SkillTreeStat.InstanceKill => Math.Min(SkillTreeFormulas.InstanceKillCapPercent, rank * SkillTreeFormulas.InstanceKillPercentPerRank),
             SkillTreeStat.SpellPower => rank * SkillTreeFormulas.SpellPowerPercentPerRank,
             SkillTreeStat.SpellHeal => rank * SkillTreeFormulas.SpellHealPerRank,
             _ => 0

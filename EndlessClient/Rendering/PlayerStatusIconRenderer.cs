@@ -1,4 +1,5 @@
 ﻿using System;
+using EndlessClient.HUD;
 using EndlessClient.HUD.Spells;
 using EOLib.Domain.Character;
 using EOLib.Domain.Map;
@@ -48,8 +49,19 @@ namespace EndlessClient.Rendering
 
             _statusIcons = nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 46, true);
 
-            DrawPosition = new Vector2(14, clientWindowSizeProvider.Height - _statusIcons.Height - 3);
-            clientWindowSizeProvider.GameWindowSizeChanged += (o, e) => DrawPosition = new Vector2(14, clientWindowSizeProvider.Height - _statusIcons.Height - 3);
+            KeepInClientWindowBounds = false;
+            void PlaceNearChatBar()
+            {
+                // Small status icons just above the left of the chat entry (not a separate bar).
+                var iconHeight = _statusIcons.Height / 2;
+                var chat = HudUiMetrics.ResizableChatBarArea(
+                    clientWindowSizeProvider.Width,
+                    clientWindowSizeProvider.Height);
+                DrawPosition = new Vector2(chat.X + 28, chat.Y - iconHeight - 2);
+            }
+
+            PlaceNearChatBar();
+            clientWindowSizeProvider.GameWindowSizeChanged += (o, e) => PlaceNearChatBar();
         }
 
         protected override void OnUpdateControl(GameTime gameTime)

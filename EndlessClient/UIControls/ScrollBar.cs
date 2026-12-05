@@ -17,13 +17,16 @@ namespace EndlessClient.UIControls
 
     public class ScrollBar : XNAControl, IScrollHandler
     {
-        private Rectangle scrollArea; //area valid for scrolling: always 16 from top and 16 from bottom
+        private Rectangle scrollArea; //area valid for scrolling: always arrowSize from top and bottom
         public int ScrollOffset { get; private set; }
         public int LinesToRender { get; set; }
 
         private readonly XNAButton _upButton, _downButton, _scrollButton;
         private readonly Texture2D _backgroundTexture;
         private readonly Rectangle? _backgroundTextureSource;
+        private readonly int _arrowSize;
+        private readonly int _arrowWidth;
+        private readonly bool _showArrowButtons;
 
         private int _totalHeight;
 
@@ -34,21 +37,27 @@ namespace EndlessClient.UIControls
             {
                 base.DrawArea = value;
 
-                scrollArea = new Rectangle(0, 15, 0, value.Height - 15);
+                scrollArea = new Rectangle(0, _arrowSize, 0, value.Height - _arrowSize);
 
                 if (_downButton != null)
-                    _downButton.DrawPosition = new Vector2(0, value.Height - 15);
+                    _downButton.DrawPosition = new Vector2(_downButton.DrawPosition.X, value.Height - _arrowSize);
             }
         }
 
         public ScrollBar(Vector2 locationRelativeToParent,
                          Vector2 size,
                          ScrollBarColors palette,
-                         INativeGraphicsManager nativeGraphicsManager)
+                         INativeGraphicsManager nativeGraphicsManager,
+                         float uiScale = 1f,
+                         bool showArrowButtons = true)
         {
             DrawPosition = locationRelativeToParent;
             SetSize((int)size.X, (int)size.Y);
             ScrollOffset = 0;
+            _showArrowButtons = showArrowButtons;
+
+            _arrowSize = Math.Max(1, (int)Math.Round(15 * uiScale));
+            _arrowWidth = Math.Max(1, (int)Math.Round(16 * uiScale));
 
             var scrollSpriteSheet = nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 29);
             var upArrows = new Rectangle[2];
@@ -70,43 +79,65 @@ namespace EndlessClient.UIControls
             downArrows[1] = new Rectangle(0, vertOff + 15 * 2, 16, 15);
             var scrollBox = new Rectangle(0, vertOff, 16, 15);
 
+            // Always create up/down for ScrollBy logic; only parent/draw them when requested.
             _upButton = new XNAButton(scrollSpriteSheet, Vector2.Zero, upArrows[0], upArrows[1]);
             _upButton.OnMouseDown += ArrowClicked;
-            _upButton.SetParentControl(this);
+            _upButton.Visible = _showArrowButtons;
+            if (_showArrowButtons)
+            {
+                _upButton.SetParentControl(this);
+                ApplyArrowButtonSize(_upButton, y: 0);
+            }
 
-            _downButton = new XNAButton(scrollSpriteSheet, new Vector2(0, size.Y - 15), downArrows[0], downArrows[1]);
+            _downButton = new XNAButton(scrollSpriteSheet, new Vector2(0, size.Y - _arrowSize), downArrows[0], downArrows[1]);
             _downButton.OnMouseDown += ArrowClicked;
-            _downButton.SetParentControl(this);
+            _downButton.Visible = _showArrowButtons;
+            if (_showArrowButtons)
+            {
+                _downButton.SetParentControl(this);
+                ApplyArrowButtonSize(_downButton, y: size.Y - _arrowSize);
+            }
 
-            _scrollButton = new XNAButton(scrollSpriteSheet, new Vector2(0, 15), scrollBox, scrollBox);
+            _scrollButton = new XNAButton(scrollSpriteSheet, new Vector2(0, _arrowSize), scrollBox, scrollBox);
             _scrollButton.OnClickDrag += OnScrollButtonDragged;
             _scrollButton.SetParentControl(this);
+            ApplyArrowButtonSize(_scrollButton, y: _arrowSize);
 
+            scrollArea = new Rectangle(0, _arrowSize, 0, (int)size.Y - _arrowSize);
             _totalHeight = DrawAreaWithParentOffset.Height;
         }
 
-        public ScrollBar(Vector2 locationRelativeToParent, Texture2D backgroundTexture, Rectangle? backgroundTextureSource, ScrollBarColors palette, INativeGraphicsManager nativeGraphicsManager)
+        public ScrollBar(Vector2 locationRelativeToParent, Texture2D backgroundTexture, Rectangle? backgroundTextureSource, ScrollBarColors palette, INativeGraphicsManager nativeGraphicsManager, float uiScale = 1f, bool showArrowButtons = true)
             : this(locationRelativeToParent,
                    (backgroundTextureSource.HasValue ? backgroundTextureSource.Value.Size : backgroundTexture.Bounds.Size).ToVector2(),
                    palette,
-                   nativeGraphicsManager)
+                   nativeGraphicsManager,
+                   uiScale,
+                   showArrowButtons)
         {
             _backgroundTexture = backgroundTexture;
             _backgroundTextureSource = backgroundTextureSource;
 
             // assume vertical scrollbar : center on background image
-            _upButton.DrawPosition = new Vector2((DrawArea.Width - _upButton.DrawArea.Width) / 2, _upButton.DrawPosition.Y + 1);
-            _downButton.DrawPosition = new Vector2((DrawArea.Width - _downButton.DrawArea.Width) / 2, _downButton.DrawPosition.Y);
+            if (_showArrowButtons)
+            {
+                _upButton.DrawPosition = new Vector2((DrawArea.Width - _upButton.DrawArea.Width) / 2, _upButton.DrawPosition.Y + 1);
+                _downButton.DrawPosition = new Vector2((DrawArea.Width - _downButton.DrawArea.Width) / 2, _downButton.DrawPosition.Y);
+            }
             _scrollButton.DrawPosition = new Vector2((DrawArea.Width - _scrollButton.DrawArea.Width) / 2, _scrollButton.DrawPosition.Y);
         }
 
         public override void Initialize()
         {
-            _upButton.Initialize();
-            _downButton.Initialize();
+            if (_showArrowButtons)
+            {
+                _upButton.Initialize();
+                _downButton.Initialize();
+            }
             _scrollButton.Initialize();
 
             base.Initialize();
+            SetArrowButtonsVisible(_showArrowButtons);
         }
 
         public void UpdateDimensions(int numberOfLines)
@@ -117,7 +148,7 @@ namespace EndlessClient.UIControls
         public void ScrollToTop()
         {
             ScrollOffset = 0;
-            _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawArea.X, _upButton.DrawArea.Height);
+            _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawArea.X, _arrowSize);
         }
 
         public void ScrollToEnd()
@@ -134,6 +165,36 @@ namespace EndlessClient.UIControls
         public void SetDownArrowFlashSpeed(int milliseconds)
         {
             _downButton.FlashSpeed = milliseconds;
+        }
+
+        /// <summary>
+        /// Scroll content by a number of lines (negative = up, positive = down).
+        /// </summary>
+        public void ScrollBy(int delta)
+        {
+            if (delta == 0 || _totalHeight <= LinesToRender)
+                return;
+
+            if (delta < 0)
+            {
+                for (var i = 0; i < -delta; i++)
+                    ArrowClicked(_upButton, EventArgs.Empty);
+            }
+            else
+            {
+                for (var i = 0; i < delta; i++)
+                    ArrowClicked(_downButton, EventArgs.Empty);
+            }
+        }
+
+        /// <summary>
+        /// Hide the built-in arrow sprites when large chrome arrows drive scrolling instead.
+        /// Click areas stay disabled; use <see cref="ScrollBy"/> from the large arrows.
+        /// </summary>
+        public void SetArrowButtonsVisible(bool visible)
+        {
+            _upButton.Visible = visible;
+            _downButton.Visible = visible;
         }
 
         protected override void OnDrawControl(GameTime gameTime)
@@ -182,7 +243,7 @@ namespace EndlessClient.UIControls
             }
 
             var pixelsPerLine = (float)(scrollArea.Height - _scrollButton.DrawArea.Height * 2) / (_totalHeight - LinesToRender);
-            _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawPosition.X, _scrollButton.DrawArea.Height + pixelsPerLine * ScrollOffset);
+            _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawPosition.X, _arrowSize + pixelsPerLine * ScrollOffset);
             if (_scrollButton.DrawPosition.Y > scrollArea.Height - _scrollButton.DrawArea.Height)
             {
                 _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawPosition.X, scrollArea.Height - _scrollButton.DrawArea.Height);
@@ -196,8 +257,8 @@ namespace EndlessClient.UIControls
 
             var y = e.Position.Y - (DrawAreaWithParentOffset.Y + _scrollButton.DrawArea.Height / 2);
 
-            if (y < _upButton.DrawAreaWithParentOffset.Height)
-                y = _upButton.DrawAreaWithParentOffset.Height + 1;
+            if (y < _arrowSize)
+                y = _arrowSize + 1;
             else if (y > scrollArea.Height - _scrollButton.DrawArea.Height)
                 y = scrollArea.Height - _scrollButton.DrawArea.Height;
 
@@ -207,7 +268,7 @@ namespace EndlessClient.UIControls
                 return;
 
             var pixelsPerLine = (double)(scrollArea.Height - _scrollButton.DrawArea.Height * 2) / (_totalHeight - LinesToRender);
-            ScrollOffset = (int)Math.Round((y - _scrollButton.DrawArea.Height) / pixelsPerLine);
+            ScrollOffset = (int)Math.Round((y - _arrowSize) / pixelsPerLine);
         }
 
         protected override bool HandleMouseWheelMoved(IXNAControl control, MouseEventArgs eventArgs)
@@ -223,13 +284,21 @@ namespace EndlessClient.UIControls
 
                 var pixelsPerLine = (float)(scrollArea.Height - _scrollButton.DrawArea.Height * 2) /
                                     (_totalHeight - LinesToRender);
-                _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawPosition.X, _scrollButton.DrawArea.Height + pixelsPerLine * ScrollOffset);
+                _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawPosition.X, _arrowSize + pixelsPerLine * ScrollOffset);
 
                 if (_scrollButton.DrawPosition.Y > scrollArea.Height - _scrollButton.DrawArea.Height)
                     _scrollButton.DrawPosition = new Vector2(_scrollButton.DrawPosition.X, scrollArea.Height - _scrollButton.DrawArea.Height);
             }
 
             return true;
+        }
+
+        private void ApplyArrowButtonSize(XNAButton button, float y)
+        {
+            var x = Math.Max(0, (DrawArea.Width - _arrowWidth) / 2);
+            button.DrawArea = new Rectangle(x, (int)y, _arrowWidth, _arrowSize);
+            button.ClickArea = new Rectangle(0, 0, _arrowWidth, _arrowSize);
+            button.DrawPosition = new Vector2(x, y);
         }
     }
 }

@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Linq;
+using EndlessClient.Audio;
 using EndlessClient.Controllers;
 using EndlessClient.Dialogs;
 using EndlessClient.Dialogs.Factories;
+using EndlessClient.HUD;
 using EndlessClient.Rendering;
 using EOLib.Domain.Character;
 using EOLib.Domain.Extensions;
@@ -20,22 +22,27 @@ namespace EndlessClient.HUD.Panels
         private readonly IExperienceTableProvider _experienceTableProvider;
         private readonly IEOMessageBoxFactory _messageBoxFactory;
         private readonly ITrainingController _trainingController;
+        private readonly ISkillTreeActions _skillTreeActions;
+        private readonly ISkillTreeProvider _skillTreeProvider;
         private const int STR = 0, INT = 1, WIS = 2, AGI = 3, CON = 4, CHA = 5;
-        private readonly IXNALabel[] _basicStats;
+        private readonly HudScaledLabel[] _basicStats;
         private readonly IXNAButton[] _arrowButtons;
 
         private const int HP = 0, TP = 1, DAM = 2, ACC = 3, ARM = 4, EVA = 5;
-        private readonly IXNALabel[] _characterStats;
+        private readonly HudScaledLabel[] _characterStats;
 
         private const int NAME = 0, LEVEL = 1, GUILD = 2;
         private readonly IXNALabel[] _characterInfo;
+        private HudScaledLabel _levelValue;
 
         private const int WEIGHT = 0, STATPTS = 1, SKILLPTS = 2, ELEM = 3,
                           GOLD = 4, EXP = 5, TNL = 6, KARMA = 7;
-        private readonly IXNALabel[] _otherInfo;
+        private readonly HudScaledLabel[] _otherInfo;
 
         private CharacterStats _lastCharacterStats;
         private InventoryItem _lastCharacterGold;
+        private int _lastAvailableSkillPoints = int.MinValue;
+        private int _lastSkillTreeSpent = int.MinValue;
         private bool _confirmedTraining;
 
         public StatsPanel(INativeGraphicsManager nativeGraphicsManager,
@@ -44,6 +51,10 @@ namespace EndlessClient.HUD.Panels
                           IExperienceTableProvider experienceTableProvider,
                           IEOMessageBoxFactory messageBoxFactory,
                           ITrainingController trainingController,
+                          ISkillTreeActions skillTreeActions,
+                          ISkillTreeProvider skillTreeProvider,
+                          IHudStateActions hudStateActions,
+                          ISfxPlayer sfxPlayer,
                           IClientWindowSizeProvider clientWindowSizeProvider)
             : base(clientWindowSizeProvider.Resizable)
         {
@@ -52,15 +63,21 @@ namespace EndlessClient.HUD.Panels
             _experienceTableProvider = experienceTableProvider;
             _messageBoxFactory = messageBoxFactory;
             _trainingController = trainingController;
+            _skillTreeActions = skillTreeActions;
+            _skillTreeProvider = skillTreeProvider;
+
+            var resizable = clientWindowSizeProvider.Resizable;
+            var font = HudUiMetrics.PanelLabelFont(resizable);
+            var valueScale = HudUiMetrics.PanelValueTextScale(resizable);
 
             BackgroundImage = nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 34);
-            DrawArea = new Rectangle(102, 330, BackgroundImage.Width, BackgroundImage.Height);
+            DrawArea = HudUiMetrics.ScaledPanelDrawArea(BackgroundImage, resizable);
 
-            _basicStats = new IXNALabel[6];
+            _basicStats = new HudScaledLabel[6];
             _arrowButtons = new IXNAButton[6];
-            _characterStats = new IXNALabel[6];
+            _characterStats = new HudScaledLabel[6];
             _characterInfo = new IXNALabel[3];
-            _otherInfo = new IXNALabel[8];
+            _otherInfo = new HudScaledLabel[8];
 
             var buttonTexture = nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 27, true);
             var outTextureArea = new Rectangle(215, 386, 19, 15);
@@ -68,32 +85,33 @@ namespace EndlessClient.HUD.Panels
 
             for (int i = 0; i < _basicStats.Length; ++i)
             {
-                _basicStats[i] = new XNALabel(Constants.FontSize08pt5)
+                _basicStats[i] = new HudScaledLabel(font, valueScale)
                 {
                     ForeColor = ColorConstants.LightGrayText,
-                    AutoSize = false,
                     Text = "",
-                    DrawArea = new Rectangle(50, 8 + i * 18, 73, 13)
+                    TextAlign = LabelAlignment.MiddleLeft,
+                    DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(50, 8 + i * 18, 73, 13), resizable)
                 };
 
                 _arrowButtons[i] = new XNAButton(buttonTexture,
-                                                 new Vector2(106, 7 + i * 18),
+                                                 HudUiMetrics.ScalePoint(106, 7 + i * 18, resizable),
                                                  outTextureArea,
                                                  overTextureArea)
                 {
                     Visible = false,
                     FlashSpeed = 500
                 };
+                HudUiMetrics.ScaleControlSize((XNAButton)_arrowButtons[i], resizable);
             }
 
             for (int i = 0; i < _characterStats.Length; ++i)
             {
-                _characterStats[i] = new XNALabel(Constants.FontSize08pt5)
+                _characterStats[i] = new HudScaledLabel(font, valueScale)
                 {
                     ForeColor = ColorConstants.LightGrayText,
-                    AutoSize = false,
                     Text = "",
-                    DrawArea = new Rectangle(158, 8 + i * 18, 73, 13)
+                    TextAlign = LabelAlignment.MiddleLeft,
+                    DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(158, 8 + i * 18, 73, 13), resizable)
                 };
             }
 
@@ -103,35 +121,44 @@ namespace EndlessClient.HUD.Panels
                     ? new Rectangle(280, 44 + i % 4 * 18, 60, 13)
                     : new Rectangle(379, 44 + i % 4 * 18, 94, 13);
 
-                _otherInfo[i] = new XNALabel(Constants.FontSize08pt5)
+                _otherInfo[i] = new HudScaledLabel(font, valueScale)
                 {
                     ForeColor = ColorConstants.LightGrayText,
-                    AutoSize = false,
                     Text = "",
-                    DrawArea = drawArea
+                    TextAlign = LabelAlignment.MiddleLeft,
+                    DrawArea = HudUiMetrics.ScaleRectangle(drawArea, resizable)
                 };
             }
 
-            _characterInfo[NAME] = new XNALabel(Constants.FontSize08pt5)
+            _characterInfo[NAME] = new XNALabel(font)
             {
                 ForeColor = ColorConstants.LightGrayText,
                 AutoSize = false,
                 Text = "",
-                DrawArea = new Rectangle(280, 8, 144, 13)
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(280, 8, 144, 13), resizable)
             };
-            _characterInfo[GUILD] = new XNALabel(Constants.FontSize08pt5)
+            _characterInfo[GUILD] = new XNALabel(font)
             {
                 ForeColor = ColorConstants.LightGrayText,
                 AutoSize = false,
                 Text = "",
-                DrawArea = new Rectangle(280, 26, 193, 13)
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(280, 26, 193, 13), resizable)
             };
-            _characterInfo[LEVEL] = new XNALabel(Constants.FontSize08pt5)
+            // Keep slot for index compatibility; numeric level uses a 2x scaled label.
+            _characterInfo[LEVEL] = new XNALabel(font)
             {
                 ForeColor = ColorConstants.LightGrayText,
                 AutoSize = false,
                 Text = "",
-                DrawArea = new Rectangle(453, 8, 20, 13)
+                Visible = false,
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(453, 8, 20, 13), resizable)
+            };
+            _levelValue = new HudScaledLabel(font, valueScale)
+            {
+                ForeColor = ColorConstants.LightGrayText,
+                Text = "",
+                TextAlign = LabelAlignment.MiddleLeft,
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(453, 8, 40, 13), resizable)
             };
         }
 
@@ -143,7 +170,8 @@ namespace EndlessClient.HUD.Panels
             var controls = _basicStats.Concat<IXNAControl>(_characterStats)
                                       .Concat(_arrowButtons)
                                       .Concat(_characterInfo)
-                                      .Concat(_otherInfo);
+                                      .Concat(_otherInfo)
+                                      .Append(_levelValue);
             foreach (var control in controls)
             {
                 control.SetParentControl(this);
@@ -155,11 +183,20 @@ namespace EndlessClient.HUD.Panels
 
         protected override void OnUpdateControl(GameTime gameTime)
         {
+            _skillTreeActions.EnsureLoaded();
+            var availableSkillPoints = _skillTreeActions.GetAvailablePoints();
+            var skillTreeSpent = _skillTreeProvider.TotalSpent;
+            var bonuses = _skillTreeProvider.GetBonuses();
+
             if (_lastCharacterStats != _characterProvider.MainCharacter.Stats ||
-                _lastCharacterGold != CurrentCharacterGold)
+                _lastCharacterGold != CurrentCharacterGold ||
+                availableSkillPoints != _lastAvailableSkillPoints ||
+                skillTreeSpent != _lastSkillTreeSpent)
             {
                 _lastCharacterStats = _characterProvider.MainCharacter.Stats;
                 _lastCharacterGold = CurrentCharacterGold;
+                _lastAvailableSkillPoints = availableSkillPoints;
+                _lastSkillTreeSpent = skillTreeSpent;
 
                 _basicStats[STR].Text = $"{_lastCharacterStats[CharacterStat.Strength]}";
                 _basicStats[INT].Text = $"{_lastCharacterStats[CharacterStat.Intelligence]}";
@@ -168,16 +205,19 @@ namespace EndlessClient.HUD.Panels
                 _basicStats[CON].Text = $"{_lastCharacterStats[CharacterStat.Constitution]}";
                 _basicStats[CHA].Text = $"{_lastCharacterStats[CharacterStat.Charisma]}";
 
+                var minDam = ApplyHeavyDamageBonus(_lastCharacterStats[CharacterStat.MinDam], bonuses.HeavyDamagePercent);
+                var maxDam = ApplyHeavyDamageBonus(_lastCharacterStats[CharacterStat.MaxDam], bonuses.HeavyDamagePercent);
+
                 _characterStats[HP].Text = $"{_lastCharacterStats[CharacterStat.HP]}";
                 _characterStats[TP].Text = $"{_lastCharacterStats[CharacterStat.TP]}";
-                _characterStats[DAM].Text = $"{_lastCharacterStats[CharacterStat.MinDam]} - {_lastCharacterStats[CharacterStat.MaxDam]}";
+                _characterStats[DAM].Text = $"{minDam} - {maxDam}";
                 _characterStats[ACC].Text = $"{_lastCharacterStats[CharacterStat.Accuracy]}";
                 _characterStats[EVA].Text = $"{_lastCharacterStats[CharacterStat.Evade]}";
                 _characterStats[ARM].Text = $"{_lastCharacterStats[CharacterStat.Armor]}";
 
                 _otherInfo[WEIGHT].Text = $"{_lastCharacterStats[CharacterStat.Weight]} / {_lastCharacterStats[CharacterStat.MaxWeight]}";
                 _otherInfo[STATPTS].Text = $"{_lastCharacterStats[CharacterStat.StatPoints]}";
-                _otherInfo[SKILLPTS].Text = $"{_lastCharacterStats[CharacterStat.SkillPoints]}";
+                _otherInfo[SKILLPTS].Text = $"{availableSkillPoints}";
                 _otherInfo[ELEM].Text = ""; //Elements are not supported by Endless Online :(
                 _otherInfo[GOLD].Text = $"{CurrentCharacterGold.Amount}";
                 _otherInfo[EXP].Text = $"{_lastCharacterStats[CharacterStat.Experience]}";
@@ -186,7 +226,7 @@ namespace EndlessClient.HUD.Panels
 
                 _characterInfo[NAME].Text = $"{_characterProvider.MainCharacter.Name}";
                 _characterInfo[GUILD].Text = $"{_characterProvider.MainCharacter.GuildName}";
-                _characterInfo[LEVEL].Text = $"{_lastCharacterStats[CharacterStat.Level]}";
+                _levelValue.Text = $"{_lastCharacterStats[CharacterStat.Level]}";
 
                 if (_lastCharacterStats.Stats[CharacterStat.StatPoints] > 0)
                 {
@@ -203,6 +243,9 @@ namespace EndlessClient.HUD.Panels
 
             base.OnUpdateControl(gameTime);
         }
+
+        private static int ApplyHeavyDamageBonus(int baseDamage, double heavyDamagePercent) =>
+            (int)Math.Round(baseDamage * (1 + heavyDamagePercent / 100.0));
 
         private void HandleArrowButtonClick(object sender, EventArgs e)
         {

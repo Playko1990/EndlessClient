@@ -12,14 +12,30 @@ namespace EndlessClient.Rendering.CharacterProperties
     public class BootsRenderer : BaseCharacterPropertyRenderer
     {
         private readonly ISpriteSheet _bootsSheet;
+        private readonly ISpriteSheet _skinSheet;
+        private readonly SkinRenderLocationCalculator _skinRenderLocationCalculator;
+
+        // Extra pixels after boots are locked to the visible body. Positive X is right, positive Y is down.
+        // East stays at 7 right. South is 6 left.
+        // West X is 8 left and 5 up. North X is 8 right and 4 up.
+        private int SitEquipmentNudgeY => _renderProperties.IsFacing(EODirection.Left) ? -5
+            : _renderProperties.IsFacing(EODirection.Up) ? -4
+            : 0;
+        private int SitEquipmentNudgeX => _renderProperties.IsFacing(EODirection.Down) ? -6
+            : _renderProperties.IsFacing(EODirection.Left) ? -8
+            : _renderProperties.IsFacing(EODirection.Up) ? 8
+            : 7;
 
         public override bool CanRender => _bootsSheet.HasTexture && _renderProperties.BootsGraphic != 0;
 
         public BootsRenderer(CharacterRenderProperties renderProperties,
-                             ISpriteSheet bootsSheet)
+                             ISpriteSheet bootsSheet,
+                             ISpriteSheet skinSheet)
             : base(renderProperties)
         {
             _bootsSheet = bootsSheet;
+            _skinSheet = skinSheet;
+            _skinRenderLocationCalculator = new SkinRenderLocationCalculator(_renderProperties);
         }
 
         public override void Render(SpriteBatch spriteBatch, Rectangle parentCharacterDrawArea, WeaponMetadata weaponMetadata)
@@ -64,6 +80,7 @@ namespace EndlessClient.Rendering.CharacterProperties
             }
             else if (_renderProperties.SitState != SitState.Standing)
             {
+                // Stock EndlessClient sit boots.
                 resX -= 3;
                 resY += _renderProperties.IsFacing(EODirection.Left, EODirection.Up) ? -3 : 2;
 

@@ -26,7 +26,10 @@ namespace EndlessClient.Rendering.MapEntityRenderers
 
         public override MapRenderLayer RenderLayer => MapRenderLayer.Npc;
 
-        protected override int RenderDistance => 16;
+        // Unused when CanRender always draws known NPCs; kept for base class contract.
+        protected override int RenderDistance => 255;
+
+        public override bool CanRender(int row, int col) => ElementExistsAt(row, col);
 
         protected override bool ElementExistsAt(int row, int col)
         {

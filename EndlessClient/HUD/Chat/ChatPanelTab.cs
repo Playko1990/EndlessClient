@@ -8,7 +8,6 @@ using EndlessClient.Rendering.Chat;
 using EndlessClient.Rendering.Sprites;
 using EndlessClient.UIControls;
 using EOLib.Domain.Chat;
-using EOLib.Shared;
 using Microsoft.Xna.Framework;
 using MonoGame.Extended.BitmapFonts;
 using MonoGame.Extended.Input.InputListeners;
@@ -26,6 +25,7 @@ namespace EndlessClient.HUD.Chat
         private readonly ScrollBar _scrollBar;
         private readonly ISpriteSheet _tabSheetSelected, _tabSheetUnselected;
         private readonly BitmapFont _chatFont;
+        private readonly bool _resizable;
 
         private readonly IXNAButton _closeButton, _tab;
         private readonly IXNALabel _label;
@@ -68,7 +68,8 @@ namespace EndlessClient.HUD.Chat
                             ChatTab whichTab,
                             ISpriteSheet tabSheetSelected,
                             ISpriteSheet tabSheetUnselected,
-                            BitmapFont chatFont)
+                            BitmapFont chatFont,
+                            bool resizable)
         {
             _chatProvider = chatProvider;
             _hudControlProvider = hudControlProvider;
@@ -80,30 +81,27 @@ namespace EndlessClient.HUD.Chat
             _tabSheetSelected = tabSheetSelected;
             _tabSheetUnselected = tabSheetUnselected;
             _chatFont = chatFont;
+            _resizable = resizable;
 
-            DrawArea = GetTabClickableArea();
+            var uiScale = PanelUiScale();
+            DrawArea = GetTabClickableArea(uiScale);
 
             _tab = new ClickableArea(new Rectangle(0, 0, DrawArea.Width, DrawArea.Height));
             _tab.OnMouseDown += (_, _) => SelectThisTab();
             _tab.SetParentControl(this);
 
-            if (Tab == ChatTab.Private1)
+            if (Tab == ChatTab.Private1 || Tab == ChatTab.Private2)
             {
-                _closeButton = new ClickableArea(new Rectangle(3, 3, 11, 11));
-                _closeButton.OnMouseDown += (_, _) => CloseTab();
-                _closeButton.SetParentControl(this);
-            }
-            else if (Tab == ChatTab.Private2)
-            {
-                _closeButton = new ClickableArea(new Rectangle(3, 3, 11, 11));
+                var closeRect = HudUiMetrics.ScaleRectangle(new Rectangle(3, 3, 11, 11), uiScale);
+                _closeButton = new ClickableArea(closeRect);
                 _closeButton.OnMouseDown += (_, _) => CloseTab();
                 _closeButton.SetParentControl(this);
             }
 
-            _label = new XNALabel(Constants.FontSize08)
+            _label = new XNALabel(HudUiMetrics.ChatPanelFont(_resizable))
             {
                 Text = GetTabTextLabel(),
-                DrawPosition = new Vector2(16, 2)
+                DrawPosition = HudUiMetrics.ScalePoint(16, 2, uiScale)
             };
             _label.SetParentControl(this);
 
@@ -122,8 +120,9 @@ namespace EndlessClient.HUD.Chat
 
         public void HandleRightClick(MouseEventArgs eventArgs)
         {
+            var lineHeight = HudUiMetrics.Scale(HudUiMetrics.NativeChatLineHeight, PanelUiScale());
             var clickedYRelativeToTopOfPanel = eventArgs.Position.Y - _parentPanel.DrawAreaWithParentOffset.Y;
-            var clickedChatRow = (int)Math.Round(clickedYRelativeToTopOfPanel / 13.0) - 1;
+            var clickedChatRow = (int)Math.Round(clickedYRelativeToTopOfPanel / (double)lineHeight) - 1;
 
             if (clickedChatRow >= 0 && _scrollBar.ScrollOffset + clickedChatRow < _cachedChat.Count)
             {
@@ -170,7 +169,7 @@ namespace EndlessClient.HUD.Chat
                 }
                 else
                 {
-                    _cachedScrollOffset = Math.Max(0, _renderables.Count - 7);
+                    _cachedScrollOffset = Math.Max(0, _renderables.Count - _scrollBar.LinesToRender);
                     _label.ForeColor = Color.White;
                 }
             }
@@ -189,10 +188,11 @@ namespace EndlessClient.HUD.Chat
             {
                 _spriteBatch.End();
 
+                var uiScale = PanelUiScale();
                 foreach (var (ndx, renderable) in _renderables.Skip(_scrollBar.ScrollOffset).Take(_scrollBar.LinesToRender).Select((r, i) => (i, r)))
                 {
                     renderable.DisplayIndex = ndx;
-                    renderable.Render(_parentPanel, _spriteBatch, _chatFont);
+                    renderable.Render(_parentPanel, _spriteBatch, _chatFont, uiScale);
                 }
 
                 _spriteBatch.Begin();
@@ -210,9 +210,14 @@ namespace EndlessClient.HUD.Chat
             _closeButtonClicked = false;
         }
 
-        private Rectangle GetTabClickableArea()
+        private float PanelUiScale() =>
+            HudUiMetrics.ScaleFromPanel(_parentPanel.BackgroundImage, _parentPanel.DrawArea, _resizable);
+
+        private Rectangle GetTabClickableArea(float uiScale)
         {
-            return Tab switch
+            // Native tab strip is at y=102. Pin to the bottom of the stretched panel
+            // so scr/glb/grp/sys stay on the dark chrome even if texture metrics drift.
+            var native = Tab switch
             {
                 ChatTab.Private1 => new Rectangle(23, 102, 132, 16),
                 ChatTab.Private2 => new Rectangle(156, 102, 132, 16),
@@ -222,6 +227,11 @@ namespace EndlessClient.HUD.Chat
                 ChatTab.System => new Rectangle(289 + 44 * ((int)Tab - 2), 102, 43, 16),
                 _ => throw new ArgumentOutOfRangeException(nameof(Tab), Tab, null),
             };
+
+            var scaled = HudUiMetrics.ScaleRectangle(native, uiScale);
+            var parentHeight = _parentPanel.DrawArea.Height;
+            var y = Math.Max(0, parentHeight - scaled.Height);
+            return new Rectangle(scaled.X, y, scaled.Width, scaled.Height);
         }
 
         private string GetTabTextLabel()

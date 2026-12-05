@@ -1,0 +1,26 @@
+---
+description: Signed-off Endless Client behavior. Do not revert these unless Scott asks to change that specific value.
+alwaysApply: true
+---
+
+# Locked client
+
+Scott signed off on the current Debug client. Later edits must keep these. Change a value only when he asks to change that value.
+
+- Zoom stays `WorldCamera.Zoom = 2.00f`. Do not restore 0.92 or 1.0. Zoom is in-game only (`_isUiControl` previews stay unscaled).
+- Build and run `bin\Debug\client\net8.0-windows\EndlessClient.exe`. After each Debug build, robocopy `C:\Users\Playko\Desktop\Pathways\saved-game\client-gfx` over that gfx folder. That folder is the signed-off set from 2026-11-29. Do not robocopy `C:\Users\Playko\AppData\Local\Temp\eoh-client-backup\gfx` or any stock, `gfx001_not_hoh`, `gfx001_original`, or `gfx001_backup` file over it. Keep `Host=127.0.0.1`, port 8078, and `InGameWidth=1280` / `InGameHeight=720`.
+- Login art is Hall of Heroes `gfx001.egf` at 12488704 bytes. Panels and HUD icons are Hall of Heroes `gfx002.egf` at 9279488 bytes. Do not put the stock Endless panel file (6519808) back.
+- Keep these exact gfx files: `gfx003.egf` 6846976, `gfx004.egf` 13416448, `gfx005.egf` 2486272, `gfx019.egf` 1360896, `gfx020.egf` 1378816, `gfx023.egf` 3996160. They are what let the map, shields, and inventory load.
+- Keep the skill tree icon. Do not remove `SkillTreeHudIcon` from the passive-spells button or the tree drawn in the skill tree panel.
+- Ground item names stay on `DrawArea.X + 32 - width/2` and `DrawArea.Y - height - 4`. Do not move them with `WorldToScreen`.
+- Dialog NPC click box stays 1, 1, 1, 1 (`DialogNpcClickBoundsPad`, `DialogNpcFootingHalfWidth`, `DialogNpcFootingHeight`, `DialogNpcFootingBelow`). Test the mouse with `ScreenToWorld`. Non-dialog NPCs use raw `DrawArea`.
+- NPC hover names stay on the opaque sprite, `TopLeft`, converted with `WorldToScreen`. Do not apply `NameLabelOffset` or frame `Width/2`.
+- Keep NPCs and other players visible on screen. `NPCEntityRenderer` is `ElementExistsAt` with render distance 255. Other players `CanRender` is `ElementExistsAt`. `UnknownEntitiesRequester` culls map items only. Map bounds stay at least 40 and keep the zoom-aware range. Server `SeeDistance` stays 20 so a 1920x1080 window at zoom 2 still receives players and NPCs that are on screen.
+- The yellow tile cursor converts the mouse with `ScreenToWorld` before the grid math.
+- Health bars are 2× and sit 8 screen pixels above the sprite top (NPC opaque top, player `DrawArea.Y`). The player bar never moves. An NPC bar slides sideways to clear the player (up to 96) and other bars (up to 28). Do not add a vertical bounce.
+- Sit body drop stays down/right 5, left/up 7, then minus gender. Floor adds +1 Y on left/up. `SitHeadBandHeight` stays 14.
+- Sitting hair, armor, boots, and shields use the stock EndlessClient offsets. Armor is one sheet, not a shirt/pants split.
+- While sitting, pick the sit sheet before walk/attack and keep walk extra offsets at 0. Do not force 58px rows when the sheet height is not divisible by 58.
+- Login: `ChatTextBox` has no `Text = ""` before the font is initialized. Load `FontSize10`. Do not index `FontSize07`.
+- Move and attack speed stay +1% per point. Do not reapply a +300% rate.
+- Skill tree cells keep a hover tip: the skill name plus what it does, the per-point bonus, and the cap.

@@ -1,8 +1,10 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using EndlessClient.Rendering;
 using EndlessClient.Rendering.Chat;
 using EndlessClient.UIControls;
+using EndlessClient.HUD;
 using EOLib.Domain.Login;
 using EOLib.Graphics;
 using Microsoft.Xna.Framework;
@@ -20,6 +22,7 @@ namespace EndlessClient.HUD.Panels
         private readonly ScrollBar _scrollBar;
         private readonly List<IChatRenderable> _chatRenderables;
         private readonly BitmapFont _chatFont;
+        private readonly bool _resizable;
 
         //cached data fields
         private readonly List<string> _cachedNewsStrings;
@@ -38,15 +41,7 @@ namespace EndlessClient.HUD.Panels
             _nativeGraphicsManager = nativeGraphicsManager;
             _chatRenderableGenerator = chatRenderableGenerator;
             _newsProvider = newsProvider;
-
-            //abs coordiantes: 568 331
-            _scrollBar = new ScrollBar(new Vector2(467, 20), new Vector2(16, 97), ScrollBarColors.LightOnMed, _nativeGraphicsManager)
-            {
-                LinesToRender = 7,
-                Visible = true
-            };
-            _scrollBar.SetParentControl(this);
-            SetScrollWheelHandler(_scrollBar);
+            _resizable = clientWindowSizeProvider.Resizable;
 
             _chatRenderables = new List<IChatRenderable>();
             _chatFont = chatFont;
@@ -56,7 +51,19 @@ namespace EndlessClient.HUD.Panels
             _cachedLinesToRender = -1;
 
             BackgroundImage = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 48);
-            DrawArea = new Rectangle(102, 330, BackgroundImage.Width, BackgroundImage.Height);
+            DrawArea = HudUiMetrics.ScaledPanelDrawArea(BackgroundImage, _resizable);
+
+            // News scrolls with the mouse wheel only (no in-panel arrows).
+            var uiScale = HudUiMetrics.ScaleFromPanel(BackgroundImage, DrawArea, _resizable);
+            var scrollPos = HudUiMetrics.ScalePoint(467, 20, uiScale);
+            var scrollSize = HudUiMetrics.ScalePoint(16, 97, uiScale);
+            _scrollBar = new ScrollBar(scrollPos, scrollSize, ScrollBarColors.LightOnMed, _nativeGraphicsManager, uiScale, showArrowButtons: false)
+            {
+                LinesToRender = HudUiMetrics.ChatLinesToRender(_resizable),
+                Visible = false
+            };
+            _scrollBar.SetParentControl(this);
+            SetScrollWheelHandler(_scrollBar);
         }
 
         public override void Initialize()
@@ -84,10 +91,7 @@ namespace EndlessClient.HUD.Panels
                 SetupRenderablesFromCachedValues(renderables);
 
                 if (_firstTime && renderables.Count > _scrollBar.LinesToRender)
-                {
-                    _scrollBar.SetDownArrowFlashSpeed(500);
                     _firstTime = false;
-                }
             }
 
             base.OnUpdateControl(gameTime);
@@ -100,8 +104,9 @@ namespace EndlessClient.HUD.Panels
             if (_chatRenderables == null)
                 return;
 
+            var uiScale = HudUiMetrics.ScaleFromPanel(BackgroundImage, DrawArea, _resizable);
             foreach (var renderable in _chatRenderables)
-                renderable.Render(this, _spriteBatch, _chatFont);
+                renderable.Render(this, _spriteBatch, _chatFont, uiScale);
         }
 
         private void UpdateCachedNewsStrings()

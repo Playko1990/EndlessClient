@@ -1,12 +1,14 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
+using EndlessClient.Audio;
 using EndlessClient.ControlSets;
 using EndlessClient.HUD.Chat;
 using EndlessClient.Rendering;
 using EndlessClient.Rendering.Chat;
 using EndlessClient.Rendering.Sprites;
 using EndlessClient.UIControls;
+using EndlessClient.HUD;
 using EOLib.Domain.Chat;
 using EOLib.Graphics;
 using Microsoft.Xna.Framework;
@@ -28,6 +30,8 @@ namespace EndlessClient.HUD.Panels
         private readonly ScrollBar _scrollBar;
         private readonly Dictionary<ChatTab, ChatPanelTab> _tabs;
 
+        public bool ResizableHud { get; }
+
         public ChatTab CurrentTab => _tabs.Single(x => x.Value.Active).Key;
 
         public ChatPanel(INativeGraphicsManager nativeGraphicsManager,
@@ -36,6 +40,8 @@ namespace EndlessClient.HUD.Panels
                          IChatProvider chatProvider,
                          IHudControlProvider hudControlProvider,
                          BitmapFont chatFont,
+                         IHudStateActions hudStateActions,
+                         ISfxPlayer sfxPlayer,
                          IClientWindowSizeProvider clientWindowSizeProvider)
             : base(clientWindowSizeProvider.Resizable)
         {
@@ -44,11 +50,18 @@ namespace EndlessClient.HUD.Panels
             _chatRenderableGenerator = chatRenderableGenerator;
             _chatProvider = chatProvider;
             _hudControlProvider = hudControlProvider;
+            ResizableHud = clientWindowSizeProvider.Resizable;
 
-            //abs coordiantes: 568 309
-            _scrollBar = new ScrollBar(new Vector2(467, 2), new Vector2(16, 97), ScrollBarColors.LightOnMed, _nativeGraphicsManager)
+            BackgroundImage = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 28);
+            DrawArea = HudUiMetrics.ScaledPanelDrawArea(BackgroundImage, ResizableHud);
+
+            // Chat is the only docked panel that keeps in-panel scroll arrows.
+            var uiScale = HudUiMetrics.ScaleFromPanel(BackgroundImage, DrawArea, ResizableHud);
+            var scrollPos = HudUiMetrics.ScalePoint(467, 2, uiScale);
+            var scrollSize = HudUiMetrics.ScalePoint(16, 97, uiScale);
+            _scrollBar = new ScrollBar(scrollPos, scrollSize, ScrollBarColors.LightOnMed, _nativeGraphicsManager, uiScale)
             {
-                LinesToRender = 7,
+                LinesToRender = HudUiMetrics.ChatLinesToRender(ResizableHud),
                 Visible = true
             };
             _scrollBar.SetParentControl(this);
@@ -60,17 +73,14 @@ namespace EndlessClient.HUD.Panels
             var largeSelected = new SpriteSheet(tabTexture, new Rectangle(132, 16, 132, 16));
             var largeUnselected = new SpriteSheet(tabTexture, new Rectangle(0, 16, 132, 16));
 
-            BackgroundImage = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 28);
-            DrawArea = new Rectangle(102, 330, BackgroundImage.Width, BackgroundImage.Height);
-
             _tabs = new Dictionary<ChatTab, ChatPanelTab>
             {
-                {ChatTab.Local, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Local, smallSelected, smallUnselected, chatFont) { Visible = true, Active = true } },
-                {ChatTab.Global, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Global, smallSelected, smallUnselected, chatFont) { Visible = true, } },
-                {ChatTab.Group, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Group, smallSelected, smallUnselected, chatFont) { Visible = true, } },
-                {ChatTab.System, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.System, smallSelected, smallUnselected, chatFont) { Visible = true, } },
-                {ChatTab.Private1, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Private1, largeSelected, largeUnselected, chatFont) {Visible = false} },
-                {ChatTab.Private2, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Private2, largeSelected, largeUnselected, chatFont) {Visible = false } },
+                {ChatTab.Local, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Local, smallSelected, smallUnselected, chatFont, ResizableHud) { Visible = true, Active = true } },
+                {ChatTab.Global, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Global, smallSelected, smallUnselected, chatFont, ResizableHud) { Visible = true, } },
+                {ChatTab.Group, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Group, smallSelected, smallUnselected, chatFont, ResizableHud) { Visible = true, } },
+                {ChatTab.System, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.System, smallSelected, smallUnselected, chatFont, ResizableHud) { Visible = true, } },
+                {ChatTab.Private1, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Private1, largeSelected, largeUnselected, chatFont, ResizableHud) {Visible = false} },
+                {ChatTab.Private2, new ChatPanelTab(_chatProvider, _hudControlProvider, _chatRenderableGenerator, this, _scrollBar, ChatTab.Private2, largeSelected, largeUnselected, chatFont, ResizableHud) {Visible = false } },
             };
 
             foreach (var tab in _tabs.Values)

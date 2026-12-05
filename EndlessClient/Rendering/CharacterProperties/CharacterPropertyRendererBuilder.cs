@@ -36,7 +36,7 @@ namespace EndlessClient.Rendering.CharacterProperties
 
             // Melee weapons render extra behind the character
             yield return new WeaponRenderer(renderProperties, textures.WeaponExtra) { LayerDepth = BaseLayer };
-            yield return new ShieldRenderer(renderProperties, textures.Shield, IsShieldOnBack(renderProperties.ShieldGraphic))
+            yield return new ShieldRenderer(renderProperties, textures.Shield, textures.Skin, IsShieldOnBack(renderProperties.ShieldGraphic))
             {
                 LayerDepth = BaseLayer * (IsShieldBehindCharacter(renderProperties) ? 2 : 13)
             };
@@ -49,17 +49,17 @@ namespace EndlessClient.Rendering.CharacterProperties
             yield return new FaceRenderer(renderProperties, textures.Face, textures.Skin) { LayerDepth = BaseLayer * 5 };
             yield return new EmoteRenderer(renderProperties, textures.Emote, textures.Skin) { LayerDepth = BaseLayer * 6 };
 
-            yield return new BootsRenderer(renderProperties, textures.Boots) { LayerDepth = BaseLayer * 7 };
-            yield return new ArmorRenderer(renderProperties, textures.Armor) { LayerDepth = BaseLayer * 8 };
+            yield return new BootsRenderer(renderProperties, textures.Boots, textures.Skin) { LayerDepth = BaseLayer * 7 };
+            yield return new ArmorRenderer(renderProperties, textures.Armor, textures.Skin) { LayerDepth = BaseLayer * 8 };
 
             var hatMaskType = GetHatMaskType(renderProperties.HatGraphic);
-            yield return new HatRenderer(renderProperties, textures.Hat, textures.Hair)
+            yield return new HatRenderer(renderProperties, textures.Hat, textures.Hair, textures.Skin)
             {
                 LayerDepth = BaseLayer * (hatMaskType == HatMaskType.FaceMask ? 10 : 11)
             };
 
             if (hatMaskType != HatMaskType.HideHair)
-                yield return new HairRenderer(renderProperties, textures.Hair)
+                yield return new HairRenderer(renderProperties, textures.Hair, textures.Skin)
                 {
                     LayerDepth = BaseLayer * (hatMaskType == HatMaskType.FaceMask ? 11 : 10)
                 };

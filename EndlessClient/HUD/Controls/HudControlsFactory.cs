@@ -7,10 +7,14 @@ using EndlessClient.Content;
 using EndlessClient.Controllers;
 using EndlessClient.ControlSets;
 using EndlessClient.GameExecution;
+using EndlessClient.HUD.Boss;
 using EndlessClient.HUD.Chat;
+using EndlessClient.HUD;
 using EndlessClient.HUD.Panels;
+using EndlessClient.HUD.SkillTree;
 using EndlessClient.HUD.Spells;
 using EndlessClient.HUD.StatusBars;
+using Microsoft.Xna.Framework.Graphics;
 using EndlessClient.Input;
 using EndlessClient.Network;
 using EndlessClient.Rendering;
@@ -28,6 +32,7 @@ using EOLib.Domain.Login;
 using EOLib.Domain.Map;
 using EOLib.Domain.Pathing;
 using EOLib.Graphics;
+using EOLib.IO.Repositories;
 using EOLib.Localization;
 using EOLib.Shared;
 using Microsoft.Xna.Framework;
@@ -76,8 +81,22 @@ namespace EndlessClient.HUD.Controls
         private readonly ILocalizedStringFinder _localizedStringFinder;
         private readonly ICharacterRendererProvider _characterRendererProvider;
         private readonly INPCRendererProvider _npcRendererProvider;
+        private readonly ISkillTreeActions _skillTreeActions;
+        private readonly ISkillTreeProvider _skillTreeProvider;
+        private readonly IENFFileProvider _enfFileProvider;
+        private readonly IBossHealthProvider _bossHealthProvider;
+        private readonly IConfigurationProvider _configurationProvider;
         private IChatController _chatController;
         private IMainButtonController _mainButtonController;
+
+        // Resizable HUD chrome: side buttons + panels move as one docked unit.
+        private readonly List<(InGameStates State, XNAButton Button)> _stateButtons = new();
+        private readonly List<DraggableHudPanel> _dockPanels = new();
+        private Vector2 _dockPanelPosition;
+        private bool _hudChromeMinimized;
+        private XNAButton _hudMinimizeButton;
+        private XNAButton _hudRestoreButton;
+        private DraggableHudPanel _lastVisibleDockPanel;
 
         public HudControlsFactory(IHudButtonController hudButtonController,
                                   IHudPanelFactory hudPanelFactory,
@@ -113,7 +132,12 @@ namespace EndlessClient.HUD.Controls
                                   IMetadataProvider<WeaponMetadata> weaponMetadataProvider,
                                   ILocalizedStringFinder localizedStringFinder,
                                   ICharacterRendererProvider characterRendererProvider,
-                                  INPCRendererProvider npcRendererProvider)
+                                  INPCRendererProvider npcRendererProvider,
+                                  ISkillTreeActions skillTreeActions,
+                                  ISkillTreeProvider skillTreeProvider,
+                                  IENFFileProvider enfFileProvider,
+                                  IBossHealthProvider bossHealthProvider,
+                                  IConfigurationProvider configurationProvider)
         {
             _hudButtonController = hudButtonController;
             _hudPanelFactory = hudPanelFactory;
@@ -150,6 +174,11 @@ namespace EndlessClient.HUD.Controls
             _localizedStringFinder = localizedStringFinder;
             _characterRendererProvider = characterRendererProvider;
             _npcRendererProvider = npcRendererProvider;
+            _skillTreeActions = skillTreeActions;
+            _skillTreeProvider = skillTreeProvider;
+            _enfFileProvider = enfFileProvider;
+            _bossHealthProvider = bossHealthProvider;
+            _configurationProvider = configurationProvider;
         }
 
         public void InjectChatController(IChatController chatController,
@@ -163,6 +192,16 @@ namespace EndlessClient.HUD.Controls
         {
             var characterAnimator = CreateCharacterAnimator();
             var mapRenderer = _mapRendererFactory.CreateMapRenderer();
+
+            _stateButtons.Clear();
+            _dockPanels.Clear();
+            _hudChromeMinimized = false;
+            if (_clientWindowSizeRepository.Resizable)
+            {
+                // Always pin the docked HUD panel to bottom-center. Saved Dock:X/Y from
+                // earlier sessions left the panel mid-screen after the size increase.
+                _dockPanelPosition = GetDefaultDockPanelPosition();
+            }
 
             var controls = new Dictionary<HudControlIdentifier, IGameComponent>
             {
@@ -205,6 +244,10 @@ namespace EndlessClient.HUD.Controls
                 {HudControlIdentifier.SettingsPanel, CreateStatePanel(InGameStates.Settings)},
                 {HudControlIdentifier.HelpPanel, CreateStatePanel(InGameStates.Help)},
 
+                {HudControlIdentifier.HudMinimizeButton, CreateHudMinimizeButton()},
+                {HudControlIdentifier.HudRestoreButton, CreateHudRestoreButton()},
+                // WindowSizeButton removed — nested chrome on the top-right exit button.
+
                 {HudControlIdentifier.SessionExpButton, CreateSessionExpButton()},
                 {HudControlIdentifier.QuestsButton, CreateQuestButton()},
 
@@ -212,6 +255,7 @@ namespace EndlessClient.HUD.Controls
                 {HudControlIdentifier.TPStatusBar, CreateTPStatusBar()},
                 {HudControlIdentifier.SPStatusBar, CreateSPStatusBar()},
                 {HudControlIdentifier.TNLStatusBar, CreateTNLStatusBar()},
+                {HudControlIdentifier.BossHealthBar, CreateBossHealthBar()},
 
                 {HudControlIdentifier.ChatModePictureBox, CreateChatModePictureBox()},
                 {HudControlIdentifier.ChatTextBox, CreateChatTextBox()},
@@ -225,6 +269,9 @@ namespace EndlessClient.HUD.Controls
 
                 {HudControlIdentifier.PreviousUserInputTracker, CreatePreviousUserInputTracker()}
             };
+
+            if (_clientWindowSizeRepository.Resizable)
+                WireHudChromeDocking();
 
             return controls;
         }
@@ -247,11 +294,20 @@ namespace EndlessClient.HUD.Controls
 
         private HudBackgroundFrame CreateHudBackground()
         {
-            return new HudBackgroundFrame(_nativeGraphicsManager, _graphicsDeviceProvider)
+            var frame = new HudBackgroundFrame(_nativeGraphicsManager, _graphicsDeviceProvider)
             {
                 DrawOrder = HUD_BASE_LAYER,
                 Visible = !_clientWindowSizeRepository.Resizable,
             };
+
+            // Keep classic frame off once the window is resizable so it cannot leave a
+            // stray chat strip covering the chat-mode sword.
+            _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) =>
+            {
+                frame.Visible = !_clientWindowSizeRepository.Resizable;
+            };
+
+            return frame;
         }
 
         private IXNAButton CreateStateChangeButton(InGameStates whichState)
@@ -264,42 +320,57 @@ namespace EndlessClient.HUD.Controls
             var widthDelta = mainButtonTexture.Width / 2;
             var heightDelta = mainButtonTexture.Height / 11;
 
-            IXNAButton retButton;
+            Texture2D buttonTexture = mainButtonTexture;
+            Rectangle outSource = new Rectangle(0, heightDelta * buttonIndex, widthDelta, heightDelta);
+            Rectangle overSource = new Rectangle(widthDelta, heightDelta * buttonIndex, widthDelta, heightDelta);
+
+            if (whichState == InGameStates.PassiveSpells)
+            {
+                // Build at final hub size so nearest-neighbor pixels stay sharp when enlarged.
+                var hubSize = _clientWindowSizeRepository.Resizable ? GetHubButtonStep() : 0;
+                buttonTexture = SkillTreeHudIcon.Create(
+                    _graphicsDeviceProvider.GraphicsDevice,
+                    mainButtonTexture,
+                    buttonIndex,
+                    hubSize);
+                outSource = SkillTreeHudIcon.OutSource(buttonTexture);
+                overSource = SkillTreeHudIcon.OverSource(buttonTexture);
+            }
+
+            XNAButton retButton;
             if (!_clientWindowSizeRepository.Resizable)
             {
                 var xPosition = buttonIndex < 6 ? 62 : 590;
                 var yPosition = (buttonIndex < 6 ? 330 : 350) + (buttonIndex < 6 ? buttonIndex : buttonIndex - 6) * 20;
 
                 retButton = new XNAButton(
-                    mainButtonTexture,
+                    buttonTexture,
                     new Vector2(xPosition, yPosition),
-                    new Rectangle(0, heightDelta * buttonIndex, widthDelta, heightDelta),
-                    new Rectangle(widthDelta, heightDelta * buttonIndex, widthDelta, heightDelta))
+                    outSource,
+                    overSource)
                 {
                     DrawOrder = HUD_CONTROL_LAYER
                 };
             }
             else
             {
-                var yIndex = buttonIndex % 6 - 3;
-
-                var xPosition = buttonIndex < 6 ? 0 : _clientWindowSizeRepository.Width - widthDelta;
-                var yPosition = (_clientWindowSizeRepository.Height / 2 + heightDelta * yIndex);
-
                 retButton = new XNAButton(
-                    mainButtonTexture,
-                    new Vector2(xPosition, yPosition),
-                    new Rectangle(0, heightDelta * buttonIndex, widthDelta, heightDelta),
-                    new Rectangle(widthDelta, heightDelta * buttonIndex, widthDelta, heightDelta))
+                    buttonTexture,
+                    GetDockedButtonPosition(buttonIndex),
+                    outSource,
+                    overSource)
                 {
                     DrawOrder = HUD_CONTROL_LAYER
                 };
+                ScaleDockedSideButton(retButton);
 
                 _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) =>
                 {
-                    var capturedXPos = buttonIndex < 6 ? 0 : _clientWindowSizeRepository.Width - widthDelta;
-                    var capturedYPos = (_clientWindowSizeRepository.Height / 2 + heightDelta * yIndex);
-                    retButton.DrawPosition = new Vector2(capturedXPos, capturedYPos);
+                    if (!_hudChromeMinimized)
+                    {
+                        retButton.DrawPosition = GetDockedButtonPosition(buttonIndex);
+                        ScaleDockedSideButton(retButton);
+                    }
                 };
             }
 
@@ -307,50 +378,142 @@ namespace EndlessClient.HUD.Controls
             retButton.OnMouseEnter += (_, _) => _statusLabelSetter.SetStatusLabel(
                 EOResourceID.STATUS_LABEL_TYPE_BUTTON,
                 EOResourceID.STATUS_LABEL_HUD_BUTTON_HOVER_FIRST + buttonIndex);
+
+            _stateButtons.Add((whichState, retButton));
             return retButton;
+        }
+
+        private void ScaleDockedSideButton(XNAButton button)
+        {
+            if (!HudUiMetrics.ShouldEnlargeHud(_clientWindowSizeRepository.Resizable))
+                return;
+
+            var step = GetHubButtonStep();
+            button.DrawArea = new Rectangle(
+                (int)button.DrawPosition.X,
+                (int)button.DrawPosition.Y,
+                step,
+                step);
+            button.ClickArea = new Rectangle(0, 0, step, step);
+        }
+
+        private int GetHubButtonStep()
+        {
+            var panelTexture = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 44);
+            var panelHeight = HudUiMetrics.Scale(panelTexture.Height, _clientWindowSizeRepository.Resizable);
+            return HudUiMetrics.HubButtonSize(_clientWindowSizeRepository.Resizable, panelHeight);
+        }
+
+        private Vector2 GetDockedButtonPosition(int buttonIndex)
+        {
+            var panelTexture = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 44);
+            var panelWidth = HudUiMetrics.Scale(panelTexture.Width, _clientWindowSizeRepository.Resizable);
+            var panelPos = _dockPanelPosition;
+            var step = GetHubButtonStep();
+
+            // Left column sits flush against the panel; 6 buttons fill the panel height.
+            // Right column has 5 buttons and starts one step down so bottoms align.
+            var xPosition = buttonIndex < 6
+                ? panelPos.X - step
+                : panelPos.X + panelWidth;
+            var yPosition = panelPos.Y
+                + (buttonIndex < 6 ? 0 : step)
+                + (buttonIndex < 6 ? buttonIndex : buttonIndex - 6) * step;
+
+            return new Vector2(xPosition, yPosition);
+        }
+
+        private Vector2 GetDefaultDockPanelPosition()
+        {
+            var panelTexture = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 44);
+            var panelWidth = HudUiMetrics.Scale(panelTexture.Width, _clientWindowSizeRepository.Resizable);
+            var panelHeight = HudUiMetrics.Scale(panelTexture.Height, _clientWindowSizeRepository.Resizable);
+            var chatTop = HudUiMetrics.ResizableChatBarTop(_clientWindowSizeRepository.Height);
+            return new Vector2(
+                (_clientWindowSizeRepository.Width - panelWidth) / 2f,
+                chatTop - 5 - panelHeight);
         }
 
         private IXNAButton CreateFriendListButton()
         {
-            Func<Vector2> getFriendListDrawPosition = () => new Vector2(_clientWindowSizeRepository.Width - 48, _clientWindowSizeRepository.Height - 37);
-            var button = new XNAButton(
-                _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 27, false),
-                _clientWindowSizeRepository.Resizable ? getFriendListDrawPosition() : new Vector2(592, 312),
-                new Rectangle(0, 260, 17, 15),
-                new Rectangle(0, 276, 17, 15))
-            {
-                DrawOrder = HUD_CONTROL_LAYER + 10
-            };
-            button.OnMouseDown += (_, _) => _hudButtonController.ClickFriendList();
-            button.OnMouseDown += (_, _) => _sfxPlayer.PlaySfx(SoundEffectID.ButtonClick);
-            button.OnMouseOver += (o, e) => _statusLabelSetter.SetStatusLabel(EOResourceID.STATUS_LABEL_TYPE_BUTTON, EOResourceID.STATUS_LABEL_FRIEND_LIST);
-
-            if (_clientWindowSizeRepository.Resizable)
-            {
-                _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) => button.DrawPosition = getFriendListDrawPosition();
-            }
-
-            return button;
+            return CreateFriendOrIgnoreButton(
+                outSource: new Rectangle(0, 260, 17, 15),
+                overSource: new Rectangle(0, 276, 17, 15),
+                classicPos: new Vector2(592, 312),
+                rightOffsetFromChat: 40,
+                onClick: () => _hudButtonController.ClickFriendList(),
+                hoverId: EOResourceID.STATUS_LABEL_FRIEND_LIST);
         }
 
         private IXNAButton CreateIgnoreListButton()
         {
-            Func<Vector2> getIgnoreListDrawPosition = () => new Vector2(_clientWindowSizeRepository.Width - 31, _clientWindowSizeRepository.Height - 37);
+            return CreateFriendOrIgnoreButton(
+                outSource: new Rectangle(17, 260, 17, 15),
+                overSource: new Rectangle(17, 276, 17, 15),
+                classicPos: new Vector2(609, 312),
+                rightOffsetFromChat: 23,
+                onClick: () => _hudButtonController.ClickIgnoreList(),
+                hoverId: EOResourceID.STATUS_LABEL_IGNORE_LIST);
+        }
+
+        private IXNAButton CreateFriendOrIgnoreButton(
+            Rectangle outSource,
+            Rectangle overSource,
+            Vector2 classicPos,
+            int rightOffsetFromChat,
+            Action onClick,
+            EOResourceID hoverId)
+        {
+            var enlarge = HudUiMetrics.ShouldEnlargeHud(_clientWindowSizeRepository.Resizable);
+            var scale = enlarge ? HudUiMetrics.StatusSideTabScale : 1f;
+            var w = Math.Max(1, (int)Math.Round(outSource.Width * scale));
+            var h = Math.Max(1, (int)Math.Round(outSource.Height * scale));
+
+            Vector2 Position()
+            {
+                if (!_clientWindowSizeRepository.Resizable)
+                    return classicPos;
+
+                var chat = HudUiMetrics.ResizableChatBarArea(
+                    _clientWindowSizeRepository.Width,
+                    _clientWindowSizeRepository.Height);
+                var offset = (int)Math.Round(rightOffsetFromChat * scale);
+                return new Vector2(chat.Right - offset, chat.Y + (chat.Height - h) / 2f);
+            }
+
             var button = new XNAButton(
                 _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 27, false),
-                _clientWindowSizeRepository.Resizable ? getIgnoreListDrawPosition() : new Vector2(609, 312),
-                new Rectangle(17, 260, 17, 15),
-                new Rectangle(17, 276, 17, 15))
+                Position(),
+                outSource,
+                overSource)
             {
                 DrawOrder = HUD_CONTROL_LAYER + 10
             };
-            button.OnMouseDown += (_, _) => _hudButtonController.ClickIgnoreList();
+
+            if (enlarge)
+            {
+                button.DrawArea = new Rectangle((int)button.DrawPosition.X, (int)button.DrawPosition.Y, w, h);
+                button.ClickArea = new Rectangle(0, 0, w, h);
+            }
+
+            button.OnMouseDown += (_, _) => onClick();
             button.OnMouseDown += (_, _) => _sfxPlayer.PlaySfx(SoundEffectID.ButtonClick);
-            button.OnMouseOver += (o, e) => _statusLabelSetter.SetStatusLabel(EOResourceID.STATUS_LABEL_TYPE_BUTTON, EOResourceID.STATUS_LABEL_IGNORE_LIST);
+            button.OnMouseOver += (_, _) => _statusLabelSetter.SetStatusLabel(
+                EOResourceID.STATUS_LABEL_TYPE_BUTTON, hoverId);
 
             if (_clientWindowSizeRepository.Resizable)
             {
-                _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) => button.DrawPosition = getIgnoreListDrawPosition();
+                _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) =>
+                {
+                    button.DrawPosition = Position();
+                    if (HudUiMetrics.ShouldEnlargeHud(_clientWindowSizeRepository.Resizable))
+                    {
+                        var sw = Math.Max(1, (int)Math.Round(outSource.Width * HudUiMetrics.StatusSideTabScale));
+                        var sh = Math.Max(1, (int)Math.Round(outSource.Height * HudUiMetrics.StatusSideTabScale));
+                        button.DrawArea = new Rectangle((int)button.DrawPosition.X, (int)button.DrawPosition.Y, sw, sh);
+                        button.ClickArea = new Rectangle(0, 0, sw, sh);
+                    }
+                };
             }
 
             return button;
@@ -358,6 +521,10 @@ namespace EndlessClient.HUD.Controls
 
         private void DoHudStateChangeClick(InGameStates whichState)
         {
+            // Tab clicks always open/switch panels — never leave the chrome minimized.
+            if (_hudChromeMinimized)
+                SetHudChromeMinimized(false);
+
             switch (whichState)
             {
                 case InGameStates.Inventory: _hudButtonController.ClickInventory(); break;
@@ -417,62 +584,222 @@ namespace EndlessClient.HUD.Controls
             if (_clientWindowSizeRepository.Resizable)
             {
                 retPanel.UpdateOrder = -1;
+                _dockPanels.Add(retPanel);
 
-                UpdatePanelDrawPosition(initialPosition: true);
-                _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) => UpdatePanelDrawPosition(initialPosition: false);
+                if (_dockPanels.Count == 1)
+                    _dockPanelPosition = GetDefaultDockPanelPosition();
 
-                var panelConfig = new IniReader(Constants.PanelLayoutFile);
-                if (panelConfig.Load())
+                retPanel.DrawArea = retPanel.DrawArea.WithPosition(_dockPanelPosition);
+
+                _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) =>
                 {
-                    if (panelConfig.GetValue("PANELS", $"{retPanel.GetType().Name}:X", out int x) &&
-                        panelConfig.GetValue("PANELS", $"{retPanel.GetType().Name}:Y", out int y))
-                    {
-                        retPanel.DrawPosition = new Vector2(x, y);
-                    }
+                    if (_hudChromeMinimized)
+                        return;
 
-                    if (panelConfig.GetValue("PANELS", $"{retPanel.GetType().Name}:Visible", out bool visible))
-                    {
-                        retPanel.Visible = visible;
-                    }
-
-                    if (panelConfig.GetValue("PANELS", $"{retPanel.GetType().Name}:DrawOrder", out int drawOrder))
-                    {
-                        retPanel.DrawOrder = drawOrder;
-                    }
-                }
+                    // Keep the docked panel bottom-center after every resize.
+                    _dockPanelPosition = GetDefaultDockPanelPosition();
+                    ApplyDockPositionToChrome();
+                };
             }
 
             return retPanel;
+        }
 
-            void UpdatePanelDrawPosition(bool initialPosition)
+        private void WireHudChromeDocking()
+        {
+            ApplyDockPositionToChrome();
+
+            foreach (var panel in _dockPanels)
             {
-                if (initialPosition)
+                panel.DragMoved += () =>
                 {
-                    retPanel.DrawArea = retPanel.DrawArea.WithPosition(new Vector2(
-                        (_clientWindowSizeRepository.Width - retPanel.DrawArea.Width) / 2,
-                        _clientWindowSizeRepository.Height - 45 - retPanel.DrawArea.Height));
-                }
-                else
-                {
-                    if (_clientWindowSizeRepository.Width < retPanel.DrawPosition.X + retPanel.DrawArea.Width)
-                        retPanel.DrawPosition = new Vector2(_clientWindowSizeRepository.Width - retPanel.DrawArea.Width, retPanel.DrawPosition.Y);
+                    _dockPanelPosition = panel.DrawPosition;
+                    foreach (var other in _dockPanels)
+                    {
+                        if (!ReferenceEquals(other, panel))
+                            other.DrawPosition = _dockPanelPosition;
+                    }
 
-                    if (_clientWindowSizeRepository.Height < retPanel.DrawPosition.Y + retPanel.DrawArea.Height)
-                        retPanel.DrawPosition = new Vector2(retPanel.DrawPosition.X, _clientWindowSizeRepository.Height - retPanel.DrawArea.Height);
+                    RepositionStateButtons();
+                    RepositionMinimizeButton();
+                };
+
+                panel.DragCompleted += () =>
+                {
+                    // Snap back to bottom-center so the enlarged panel stays docked.
+                    _dockPanelPosition = GetDefaultDockPanelPosition();
+                    ApplyDockPositionToChrome();
+                    SaveDockPosition();
+                };
+
+                panel.Activated += () =>
+                {
+                    // Keep siblings under the same dock when one panel is brought forward.
+                    foreach (var other in _dockPanels)
+                        other.DrawPosition = _dockPanelPosition;
+                    RepositionStateButtons();
+                    RepositionMinimizeButton();
+                };
+            }
+        }
+
+        private Vector2 GetHudRestoreButtonPosition()
+        {
+            var chat = HudUiMetrics.ResizableChatBarArea(
+                _clientWindowSizeRepository.Width,
+                _clientWindowSizeRepository.Height);
+            return new Vector2(chat.Right - 40, chat.Y - 20);
+        }
+
+        private void ApplyDockPositionToChrome()
+        {
+            foreach (var panel in _dockPanels)
+                panel.DrawPosition = _dockPanelPosition;
+
+            RepositionStateButtons();
+            RepositionMinimizeButton();
+        }
+
+        private void RepositionStateButtons()
+        {
+            foreach (var (state, button) in _stateButtons)
+            {
+                var buttonIndex = (int)state;
+                button.DrawPosition = GetDockedButtonPosition(buttonIndex);
+                ScaleDockedSideButton(button);
+            }
+        }
+
+        private void RepositionMinimizeButton()
+        {
+            if (_hudMinimizeButton == null)
+                return;
+
+            var panelTexture = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 44);
+            var panelWidth = HudUiMetrics.Scale(panelTexture.Width, _clientWindowSizeRepository.Resizable);
+            _hudMinimizeButton.DrawPosition = new Vector2(
+                _dockPanelPosition.X + panelWidth - 22,
+                _dockPanelPosition.Y - 18);
+        }
+
+        private void SaveDockPosition()
+        {
+            try
+            {
+                var panelConfig = new IniReader(Constants.PanelLayoutFile);
+                panelConfig.Load();
+                if (!panelConfig.Sections.ContainsKey("PANELS"))
+                    panelConfig.Sections["PANELS"] = new System.Collections.Generic.SortedList<string, string>();
+
+                panelConfig.Sections["PANELS"]["Dock:X"] = ((int)_dockPanelPosition.X).ToString();
+                panelConfig.Sections["PANELS"]["Dock:Y"] = ((int)_dockPanelPosition.Y).ToString();
+                panelConfig.Save();
+            }
+            catch
+            {
+                // layout persistence is best-effort
+            }
+        }
+
+        private XNAButton CreateHudMinimizeButton()
+        {
+            // Minimize bar — not the friend-list person glyph / up-chevron.
+            var sheet = HudChromeButtonIcons.Create(
+                _graphicsDeviceProvider.GraphicsDevice,
+                HudChromeButtonIcons.Glyph.Minimize);
+            _hudMinimizeButton = new XNAButton(
+                sheet,
+                new Vector2(0, 0),
+                HudChromeButtonIcons.OutSource,
+                HudChromeButtonIcons.OverSource)
+            {
+                DrawOrder = HUD_CONTROL_LAYER + 20,
+                Visible = _clientWindowSizeRepository.Resizable
+            };
+
+            if (_clientWindowSizeRepository.Resizable)
+                RepositionMinimizeButton();
+
+            _hudMinimizeButton.OnMouseDown += (_, _) =>
+            {
+                _sfxPlayer.PlaySfx(SoundEffectID.ButtonClick);
+                SetHudChromeMinimized(true);
+            };
+
+            return _hudMinimizeButton;
+        }
+
+        private XNAButton CreateHudRestoreButton()
+        {
+            // Maximize square — restores the docked HUD panel.
+            var sheet = HudChromeButtonIcons.Create(
+                _graphicsDeviceProvider.GraphicsDevice,
+                HudChromeButtonIcons.Glyph.Maximize);
+            _hudRestoreButton = new XNAButton(
+                sheet,
+                GetHudRestoreButtonPosition(),
+                HudChromeButtonIcons.OutSource,
+                HudChromeButtonIcons.OverSource)
+            {
+                DrawOrder = HUD_CONTROL_LAYER + 20,
+                Visible = false
+            };
+
+            _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) =>
+            {
+                _hudRestoreButton.DrawPosition = GetHudRestoreButtonPosition();
+            };
+
+            _hudRestoreButton.OnMouseDown += (_, _) =>
+            {
+                _sfxPlayer.PlaySfx(SoundEffectID.ButtonClick);
+                SetHudChromeMinimized(false);
+            };
+
+            return _hudRestoreButton;
+        }
+
+        private void SetHudChromeMinimized(bool minimized)
+        {
+            _hudChromeMinimized = minimized;
+
+            foreach (var (_, button) in _stateButtons)
+                button.Visible = !minimized;
+
+            if (_hudMinimizeButton != null)
+                _hudMinimizeButton.Visible = !minimized && _clientWindowSizeRepository.Resizable;
+
+            if (_hudRestoreButton != null)
+            {
+                _hudRestoreButton.Visible = minimized;
+                if (minimized)
+                    _hudRestoreButton.DrawPosition = GetHudRestoreButtonPosition();
+            }
+
+            if (minimized)
+            {
+                _lastVisibleDockPanel = _dockPanels.FirstOrDefault(p => p.Visible);
+                foreach (var panel in _dockPanels)
+                    panel.Visible = false;
+            }
+            else
+            {
+                ApplyDockPositionToChrome();
+                var panelToShow = _lastVisibleDockPanel ?? _dockPanels.FirstOrDefault();
+                if (panelToShow != null)
+                {
+                    foreach (var panel in _dockPanels)
+                        panel.Visible = false;
+                    panelToShow.Visible = true;
                 }
             }
         }
 
         private IGameComponent CreateSessionExpButton()
         {
-            var btn = new XNAButton(
-                _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 58, transparent: true),
-                new Vector2(55, 0),
-                new Rectangle(331, 30, 22, 14),
-                new Rectangle(331, 30, 22, 14))
-            {
-                DrawOrder = HUD_CONTROL_LAYER
-            };
+            var btn = CreateStatusSideTabButton(
+                source: new Rectangle(331, 30, 22, 14),
+                tabIndex: 0);
             btn.OnMouseDown += (_, _) => _hudButtonController.ClickSessionExp();
             btn.OnMouseDown += (_, _) => _sfxPlayer.PlaySfx(SoundEffectID.HudStatusBarClick);
             return btn;
@@ -480,29 +807,76 @@ namespace EndlessClient.HUD.Controls
 
         private IGameComponent CreateQuestButton()
         {
-            var btn = new XNAButton(
-                _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 58, transparent: true),
-                new Vector2(77, 0),
-                new Rectangle(353, 30, 22, 14),
-                new Rectangle(353, 30, 22, 14))
-            {
-                DrawOrder = HUD_CONTROL_LAYER
-            };
+            var btn = CreateStatusSideTabButton(
+                source: new Rectangle(353, 30, 22, 14),
+                tabIndex: 1);
             btn.OnMouseDown += (_, _) => _hudButtonController.ClickQuestStatus();
             btn.OnMouseDown += (_, _) => _sfxPlayer.PlaySfx(SoundEffectID.HudStatusBarClick);
             return btn;
         }
 
+        /// <summary>
+        /// Gem (session EXP) and Q (quests) tabs — sit left of the HP status bar, scaled up.
+        /// </summary>
+        private XNAButton CreateStatusSideTabButton(Rectangle source, int tabIndex)
+        {
+            var enlarge = HudUiMetrics.ShouldEnlargeHud(_clientWindowSizeRepository.Resizable);
+            var scale = enlarge ? HudUiMetrics.StatusSideTabScale : 1f;
+            var w = Math.Max(1, (int)Math.Round(source.Width * scale));
+            var h = Math.Max(1, (int)Math.Round(source.Height * scale));
+
+            Vector2 Position()
+            {
+                // Left of HP bar (index -2): two tabs + a small gap.
+                var barW = enlarge
+                    ? (int)(110 * HudUiMetrics.StatusBarScale)
+                    : 110;
+                var hpX = (_clientWindowSizeRepository.Width / 2) + (-2) * barW;
+                var gap = enlarge ? 4 : 2;
+                var x = hpX - (2 - tabIndex) * (w + gap);
+                return new Vector2(x, 0);
+            }
+
+            var btn = new XNAButton(
+                _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 58, transparent: true),
+                Position(),
+                source,
+                source)
+            {
+                DrawOrder = HUD_CONTROL_LAYER
+            };
+
+            if (enlarge)
+            {
+                btn.DrawArea = new Rectangle((int)btn.DrawPosition.X, (int)btn.DrawPosition.Y, w, h);
+                btn.ClickArea = new Rectangle(0, 0, w, h);
+            }
+
+            _clientWindowSizeRepository.GameWindowSizeChanged += (_, _) =>
+            {
+                btn.DrawPosition = Position();
+                if (HudUiMetrics.ShouldEnlargeHud(_clientWindowSizeRepository.Resizable))
+                {
+                    var sw = Math.Max(1, (int)Math.Round(source.Width * HudUiMetrics.StatusSideTabScale));
+                    var sh = Math.Max(1, (int)Math.Round(source.Height * HudUiMetrics.StatusSideTabScale));
+                    btn.DrawArea = new Rectangle((int)btn.DrawPosition.X, (int)btn.DrawPosition.Y, sw, sh);
+                    btn.ClickArea = new Rectangle(0, 0, sw, sh);
+                }
+            };
+
+            return btn;
+        }
+
         private IGameComponent CreateHPStatusBar()
         {
-            var statusBar = new HPStatusBar(_nativeGraphicsManager, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository) { DrawOrder = HUD_CONTROL_LAYER };
+            var statusBar = new HPStatusBar(_nativeGraphicsManager, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository, _skillTreeActions, _skillTreeProvider) { DrawOrder = HUD_CONTROL_LAYER };
             statusBar.StatusBarClicked += () => _sfxPlayer.PlaySfx(SoundEffectID.HudStatusBarClick);
             return statusBar;
         }
 
         private IGameComponent CreateTPStatusBar()
         {
-            var statusBar = new TPStatusBar(_nativeGraphicsManager, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository) { DrawOrder = HUD_CONTROL_LAYER };
+            var statusBar = new TPStatusBar(_nativeGraphicsManager, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository, _skillTreeActions, _skillTreeProvider) { DrawOrder = HUD_CONTROL_LAYER };
             statusBar.StatusBarClicked += () => _sfxPlayer.PlaySfx(SoundEffectID.HudStatusBarClick);
             return statusBar;
         }
@@ -512,6 +886,20 @@ namespace EndlessClient.HUD.Controls
             var statusBar = new SPStatusBar(_nativeGraphicsManager, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository) { DrawOrder = HUD_CONTROL_LAYER };
             statusBar.StatusBarClicked += () => _sfxPlayer.PlaySfx(SoundEffectID.HudStatusBarClick);
             return statusBar;
+        }
+
+        private IGameComponent CreateBossHealthBar()
+        {
+            return new BossHealthBar(
+                _graphicsDeviceProvider.GraphicsDevice,
+                (ICharacterProvider)_characterRepository,
+                (ICurrentMapStateProvider)_currentMapStateRepository,
+                _enfFileProvider,
+                _bossHealthProvider,
+                _clientWindowSizeRepository)
+            {
+                DrawOrder = HUD_CONTROL_LAYER + 10
+            };
         }
 
         private IGameComponent CreateTNLStatusBar()
@@ -525,15 +913,16 @@ namespace EndlessClient.HUD.Controls
         {
             return new ChatModePictureBox(_nativeGraphicsManager, _clientWindowSizeRepository, _chatModeCalculator, _hudControlProvider)
             {
-                DrawOrder = HUD_CONTROL_LAYER + 1
+                // Fixed HUD draws the classic mode sprite; resizable HUD paints mode text inside ChatTextBox.
+                DrawOrder = HUD_CONTROL_LAYER + 25
             };
         }
 
         private ChatTextBox CreateChatTextBox()
         {
-            var chatTextBox = new ChatTextBox(_nativeGraphicsManager, _clientWindowSizeRepository, _contentProvider)
+            var chatTextBox = new ChatTextBox(_nativeGraphicsManager, _clientWindowSizeRepository, _contentProvider, _chatModeCalculator)
             {
-                Text = "",
+                // Font is not loaded until Initialize. Setting Text here measures the string and crashes LOGIN.
                 Selected = true,
                 Visible = true,
                 DrawOrder = HUD_CONTROL_LAYER,
@@ -558,7 +947,7 @@ namespace EndlessClient.HUD.Controls
         private UnknownEntitiesRequester CreateUnknownEntitiesRequester()
         {
             return new UnknownEntitiesRequester(_endlessGameProvider, _clientWindowSizeRepository, (ICharacterProvider)_characterRepository, _currentMapStateRepository,
-                _npcRendererProvider, _characterRendererProvider, _unknownEntitiesRequestActions);
+                _unknownEntitiesRequestActions);
         }
 
         private StatusBarLabel CreateStatusLabel()
@@ -586,7 +975,7 @@ namespace EndlessClient.HUD.Controls
                 _endlessGameProvider, _characterRepository, _playerInfoProvider, _currentMapStateRepository,
                 _currentMapProvider, _spellSlotDataRepository, _characterActions,
                 _walkValidationActions, _pathFinder, _fixedTimeStepRepository,
-                _weaponMetadataProvider);
+                _weaponMetadataProvider, _skillTreeActions, _skillTreeProvider);
         }
 
         private INPCAnimator CreateNPCAnimator()

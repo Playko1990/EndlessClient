@@ -1,6 +1,8 @@
 ﻿using System;
+using System.Collections.Generic;
 using EndlessClient.Audio;
 using EndlessClient.Dialogs;
+using EndlessClient.HUD;
 using EndlessClient.HUD.Controls;
 using EndlessClient.HUD.Panels;
 using EOLib.Domain.Character;
@@ -19,15 +21,25 @@ namespace EndlessClient.HUD.Inventory
 {
     public class InventoryPanelItem : DraggablePanelItem<EIFRecord>
     {
+        private const int MaxStatLines = 22;
+        private const float TooltipTextScale = 1.1f;
+        private const int StatLineHeight = 13; // ~12px line * TooltipTextScale
+        private const uint TooltipTextPadX = 4;
+        private const uint TooltipTextPadY = 2;
+
+        private readonly InventoryPanel _inventoryPanel;
         private readonly IActiveDialogProvider _activeDialogProvider;
         private readonly ISfxPlayer _sfxPlayer;
+        private readonly IItemStatCompareService _itemStatCompareService;
         private readonly Texture2D _itemGraphic;
         private readonly Texture2D _highlightBackground;
-        private readonly XNALabel _nameLabel;
+        private readonly Texture2D _tooltipBackground;
+        private readonly HudScaledLabel _nameLabel;
+        private readonly List<HudScaledLabel> _statLabels = new List<HudScaledLabel>();
 
         private int _slot;
-
         private Option<Vector2> _highlightDrawPosition;
+        private bool _tooltipVisible;
 
         public int Slot
         {
@@ -48,7 +60,7 @@ namespace EndlessClient.HUD.Inventory
             set
             {
                 _nameLabel.Text = value;
-                _nameLabel.ResizeBasedOnText(16, 9);
+                _nameLabel.ResizeToText(TooltipTextPadX, TooltipTextPadY);
                 UpdateNameLabelPosition();
             }
         }
@@ -58,21 +70,32 @@ namespace EndlessClient.HUD.Inventory
         public override Rectangle EventArea => IsDragging ? DrawArea : DrawAreaWithParentOffset;
 
         // uses absolute coordinates
-        protected override Rectangle GridArea => new Rectangle(
-            _parentContainer.DrawPositionWithParentOffset.ToPoint() + new Point(12, 8),
-            new Point(363, 102));
+        protected override Rectangle GridArea
+        {
+            get
+            {
+                var origin = HudUiMetrics.ScalePoint(12, 8, _inventoryPanel.ResizableHud).ToPoint();
+                var size = HudUiMetrics.ScalePoint(363, 102, _inventoryPanel.ResizableHud).ToPoint();
+                return new Rectangle(
+                    _parentContainer.DrawPositionWithParentOffset.ToPoint() + origin,
+                    size);
+            }
+        }
 
         public InventoryPanelItem(IItemNameColorService itemNameColorService,
                                   InventoryPanel inventoryPanel,
                                   IActiveDialogProvider activeDialogProvider,
                                   ISfxPlayer sfxPlayer,
+                                  IItemStatCompareService itemStatCompareService,
                                   int slot,
                                   InventoryItem inventoryItem,
                                   EIFRecord data)
             : base(inventoryPanel)
         {
+            _inventoryPanel = inventoryPanel;
             _activeDialogProvider = activeDialogProvider;
             _sfxPlayer = sfxPlayer;
+            _itemStatCompareService = itemStatCompareService;
 
             Slot = slot;
             InventoryItem = inventoryItem;
@@ -81,33 +104,47 @@ namespace EndlessClient.HUD.Inventory
             _itemGraphic = inventoryPanel.NativeGraphicsManager.TextureFromResource(GFXTypes.Items, 2 * data.Graphic, transparent: true);
             _highlightBackground = new Texture2D(Game.GraphicsDevice, 1, 1);
             _highlightBackground.SetData(new[] { Color.FromNonPremultiplied(200, 200, 200, 60) });
+            _tooltipBackground = new Texture2D(Game.GraphicsDevice, 1, 1);
+            _tooltipBackground.SetData(new[] { Color.FromNonPremultiplied(16, 16, 16, 245) });
 
-            _nameLabel = new XNALabel(Constants.FontSize08)
+            _nameLabel = new HudScaledLabel(Constants.FontSize08, TooltipTextScale)
             {
                 Visible = false,
-                AutoSize = false,
-                TextAlign = LabelAlignment.MiddleCenter,
+                TextAlign = LabelAlignment.MiddleLeft,
                 ForeColor = itemNameColorService.GetColorForInventoryDisplay(Data),
-                BackColor = Color.FromNonPremultiplied(30, 30, 30, 160),
                 Text = string.Empty
             };
 
-            OnMouseEnter += (_, _) => _nameLabel.Visible = _parentContainer.NoItemsDragging() && _activeDialogProvider.PaperdollDialog.Match(d => d.NoItemsDragging(), () => true);
-            OnMouseOver += InventoryPanelItem_OnMouseOver;
-            OnMouseLeave += (_, _) =>
+            for (int i = 0; i < MaxStatLines; i++)
             {
-                _nameLabel.Visible = false;
-                _highlightDrawPosition = Option.None<Vector2>();
+                _statLabels.Add(new HudScaledLabel(Constants.FontSize08, TooltipTextScale)
+                {
+                    Visible = false,
+                    TextAlign = LabelAlignment.MiddleLeft,
+                    ForeColor = Color.White,
+                    Text = string.Empty
+                });
+            }
+
+            OnMouseEnter += (_, _) =>
+            {
+                if (!_parentContainer.NoItemsDragging() || !_activeDialogProvider.PaperdollDialog.Match(d => d.NoItemsDragging(), () => true))
+                    return;
+
+                ShowTooltip();
             };
+            OnMouseOver += InventoryPanelItem_OnMouseOver;
+            OnMouseLeave += (_, _) => HideTooltip();
 
             DraggingStarted += (_, _) =>
             {
-                _nameLabel.Visible = false;
+                HideTooltip();
                 _sfxPlayer.PlaySfx(SoundEffectID.InventoryPickup);
             };
 
             var (slotWidth, slotHeight) = Data.Size.GetDimensions();
-            SetSize(slotWidth * 26 - 3, slotHeight * 26 - 3);
+            var slotPx = _inventoryPanel.SlotPixelSize;
+            SetSize(slotWidth * slotPx - 3, slotHeight * slotPx - 3);
         }
 
         public int GetCurrentSlotBasedOnPosition()
@@ -115,18 +152,21 @@ namespace EndlessClient.HUD.Inventory
             if (!IsDragging)
                 return Slot;
 
-            return (int)((DrawPosition.X - OldOffset.X) / 26) + InventoryPanel.InventoryRowSlots * (int)((DrawPosition.Y - OldOffset.Y) / 26);
+            var slotPx = _inventoryPanel.SlotPixelSize;
+            return (int)((DrawPosition.X - OldOffset.X) / slotPx) + InventoryPanel.InventoryRowSlots * (int)((DrawPosition.Y - OldOffset.Y) / slotPx);
         }
 
         public override void Initialize()
         {
             _nameLabel.Initialize();
             _nameLabel.SetParentControl(_parentContainer);
-            _nameLabel.ResizeBasedOnText(16, 9);
-            //_nameLabel.DrawOrderChanged += (_, e) =>
-            //{
-            //    _nameLabel.DrawOrder = _parentContainer.DrawOrder + 200
-            //};
+            _nameLabel.ResizeToText(TooltipTextPadX, TooltipTextPadY);
+
+            foreach (var label in _statLabels)
+            {
+                label.Initialize();
+                label.SetParentControl(_parentContainer);
+            }
 
             base.Initialize();
         }
@@ -141,13 +181,28 @@ namespace EndlessClient.HUD.Inventory
                     _spriteBatch.Draw(_highlightBackground, DrawArea.WithPosition(drawPosition), Color.White);
             });
 
+            // Stretch item art to the scaled slot size so icons fill enlarged inventory cells.
             if (IsDragging)
             {
-                _spriteBatch.Draw(_itemGraphic, DrawPosition, Color.FromNonPremultiplied(255, 255, 255, 128));
+                var dest = new Rectangle(
+                    (int)DrawPosition.X,
+                    (int)DrawPosition.Y,
+                    DrawArea.Width,
+                    DrawArea.Height);
+                _spriteBatch.Draw(_itemGraphic, dest, Color.FromNonPremultiplied(255, 255, 255, 128));
             }
             else
             {
-                _spriteBatch.Draw(_itemGraphic, DrawPositionWithParentOffset, Color.FromNonPremultiplied(255, 255, 255, 255));
+                _spriteBatch.Draw(
+                    _itemGraphic,
+                    DrawAreaWithParentOffset,
+                    Color.FromNonPremultiplied(255, 255, 255, 255));
+            }
+
+            if (_tooltipVisible)
+            {
+                var tooltipArea = GetTooltipBackgroundArea();
+                _spriteBatch.Draw(_tooltipBackground, tooltipArea, Color.White);
             }
 
             _spriteBatch.End();
@@ -181,10 +236,70 @@ namespace EndlessClient.HUD.Inventory
             if (disposing)
             {
                 _nameLabel.Dispose();
+                foreach (var label in _statLabels)
+                    label.Dispose();
                 _highlightBackground.Dispose();
+                _tooltipBackground.Dispose();
             }
 
             base.Dispose(disposing);
+        }
+
+        private void ShowTooltip()
+        {
+            var lines = _itemStatCompareService.GetInventoryHoverLines(Data);
+            _nameLabel.Visible = true;
+            _tooltipVisible = true;
+
+            for (int i = 0; i < _statLabels.Count; i++)
+            {
+                if (i < lines.Count)
+                {
+                    _statLabels[i].Text = lines[i].Text;
+                    _statLabels[i].ForeColor = lines[i].Color;
+                    _statLabels[i].Visible = true;
+                    _statLabels[i].ResizeToText(TooltipTextPadX, TooltipTextPadY);
+                }
+                else
+                {
+                    _statLabels[i].Visible = false;
+                    _statLabels[i].Text = string.Empty;
+                }
+            }
+
+            UpdateNameLabelPosition();
+        }
+
+        private void HideTooltip()
+        {
+            _nameLabel.Visible = false;
+            _tooltipVisible = false;
+            _highlightDrawPosition = Option.None<Vector2>();
+
+            foreach (var label in _statLabels)
+            {
+                label.Visible = false;
+            }
+        }
+
+        private Rectangle GetTooltipBackgroundArea()
+        {
+            var visibleStats = 0;
+            var maxWidth = _nameLabel.DrawArea.Width;
+
+            foreach (var label in _statLabels)
+            {
+                if (!label.Visible)
+                    continue;
+
+                visibleStats++;
+                if (label.DrawArea.Width > maxWidth)
+                    maxWidth = label.DrawArea.Width;
+            }
+
+            var height = _nameLabel.DrawArea.Height + visibleStats * StatLineHeight + 4;
+            var pos = _nameLabel.DrawPositionWithParentOffset;
+            return new Rectangle((int)pos.X - 2, (int)pos.Y - 1, maxWidth + 6, height);
         }
 
         private void UpdateNameLabelPosition()
@@ -192,21 +307,43 @@ namespace EndlessClient.HUD.Inventory
             if (_nameLabel == null)
                 return;
 
-            // the name label is parented to the inventory panel so that all name labels draw over all items (see draw orders below)
-            // the actual position of the name label needs to be set to this control's draw position
+            // the name label is parented to the inventory panel so that all name labels draw over all items
             var actualPosition = DrawPosition;
 
-            if (actualPosition.X + _nameLabel.DrawAreaWithParentOffset.Width + DrawArea.Width > GridArea.Width)
+            var tooltipWidth = Math.Max(_nameLabel.DrawArea.Width, GetVisibleStatWidth());
+            if (actualPosition.X + tooltipWidth + DrawArea.Width > GridArea.Width)
             {
-                _nameLabel.DrawPosition = new Vector2(actualPosition.X - _nameLabel.DrawArea.Width, actualPosition.Y);
+                _nameLabel.DrawPosition = new Vector2(actualPosition.X - tooltipWidth - 4, actualPosition.Y);
             }
             else
             {
-                _nameLabel.DrawPosition = new Vector2(actualPosition.X + DrawArea.Width, actualPosition.Y);
+                _nameLabel.DrawPosition = new Vector2(actualPosition.X + DrawArea.Width + 4, actualPosition.Y);
             }
 
             DrawOrder = _parentContainer.DrawOrder + 2;
             _nameLabel.DrawOrder = _parentContainer.DrawOrder + 200;
+
+            var lineIndex = 0;
+            foreach (var label in _statLabels)
+            {
+                label.DrawPosition = new Vector2(
+                    _nameLabel.DrawPosition.X,
+                    _nameLabel.DrawPosition.Y + _nameLabel.DrawArea.Height + 2 + lineIndex * StatLineHeight);
+                label.DrawOrder = _parentContainer.DrawOrder + 201;
+                if (label.Visible)
+                    lineIndex++;
+            }
+        }
+
+        private int GetVisibleStatWidth()
+        {
+            var width = 0;
+            foreach (var label in _statLabels)
+            {
+                if (label.Visible && label.DrawArea.Width > width)
+                    width = label.DrawArea.Width;
+            }
+            return width;
         }
 
         protected override void OnDraggingFinished(DragCompletedEventArgs<EIFRecord> args)
@@ -223,13 +360,17 @@ namespace EndlessClient.HUD.Inventory
             else
                 DrawPosition = GetPosition(Slot);
 
-            _nameLabel.Visible = false;
+            HideTooltip();
             UpdateNameLabelPosition();
         }
 
-        private static Vector2 GetPosition(int slot)
+        private Vector2 GetPosition(int slot)
         {
-            return new Vector2(13 + 26 * (slot % InventoryPanel.InventoryRowSlots), 9 + 26 * (slot / InventoryPanel.InventoryRowSlots));
+            var slotPx = _inventoryPanel.SlotPixelSize;
+            var origin = HudUiMetrics.ScalePoint(13, 9, _inventoryPanel.ResizableHud);
+            return new Vector2(
+                origin.X + slotPx * (slot % InventoryPanel.InventoryRowSlots),
+                origin.Y + slotPx * (slot / InventoryPanel.InventoryRowSlots));
         }
     }
 }

@@ -12,7 +12,9 @@ namespace EndlessClient.Rendering.CharacterProperties
     public class ShieldRenderer : BaseCharacterPropertyRenderer
     {
         private readonly ISpriteSheet _shieldSheet;
+        private readonly ISpriteSheet _skinSheet;
         private readonly bool _isShieldOnBack;
+        private readonly SkinRenderLocationCalculator _skinRenderLocationCalculator;
 
         public override bool CanRender => _shieldSheet.HasTexture && _renderProperties.ShieldGraphic != 0;
 
@@ -24,11 +26,14 @@ namespace EndlessClient.Rendering.CharacterProperties
 
         public ShieldRenderer(CharacterRenderProperties renderProperties,
                               ISpriteSheet shieldSheet,
+                              ISpriteSheet skinSheet,
                               bool isShieldOnBack)
             : base(renderProperties)
         {
             _shieldSheet = shieldSheet;
+            _skinSheet = skinSheet;
             _isShieldOnBack = isShieldOnBack;
+            _skinRenderLocationCalculator = new SkinRenderLocationCalculator(_renderProperties);
         }
 
         public override void Render(SpriteBatch spriteBatch, Rectangle parentCharacterDrawArea, WeaponMetadata weaponMetadata)
@@ -60,14 +65,13 @@ namespace EndlessClient.Rendering.CharacterProperties
                 }
                 else if (_renderProperties.SitState != SitState.Standing)
                 {
-                    // These are the same offsets as hair
-
+                    // Stock EndlessClient sit shield, same numbers as hair.
                     resX -= 3;
 
-                    var flootSitFactor = _renderProperties.SitState == SitState.Floor ? 2 : 1;
+                    var floorSitFactor = _renderProperties.SitState == SitState.Floor ? 2 : 1;
                     if (_renderProperties.IsFacing(EODirection.Right, EODirection.Down))
                     {
-                        resY += (9 + _renderProperties.Gender) * flootSitFactor;
+                        resY += (9 + _renderProperties.Gender) * floorSitFactor;
                     }
                     else
                     {
@@ -77,7 +81,7 @@ namespace EndlessClient.Rendering.CharacterProperties
                             resY -= 1;
                         }
 
-                        resY += (11 + _renderProperties.Gender) * flootSitFactor;
+                        resY += (11 + _renderProperties.Gender) * floorSitFactor;
                     }
                 }
             }

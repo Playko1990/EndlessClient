@@ -5,10 +5,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using EndlessClient.Audio;
-using EndlessClient.Controllers;
 using EndlessClient.ControlSets;
-using EndlessClient.Dialogs;
-using EndlessClient.Dialogs.Factories;
+using EndlessClient.HUD;
 using EndlessClient.HUD.Controls;
 using EndlessClient.HUD.Spells;
 using EndlessClient.Rendering;
@@ -37,8 +35,6 @@ namespace EndlessClient.HUD.Panels
         public const int SpellRows = 4;
         public const int SpellRowLength = 8;
 
-        private readonly ITrainingController _trainingController;
-        private readonly IEOMessageBoxFactory _messageBoxFactory;
         private readonly IStatusLabelSetter _statusLabelSetter;
         private readonly IPlayerInfoProvider _playerInfoProvider;
         private readonly ICharacterProvider _characterProvider;
@@ -48,6 +44,8 @@ namespace EndlessClient.HUD.Panels
         private readonly IHudControlProvider _hudControlProvider;
         private readonly ISfxPlayer _sfxPlayer;
         private readonly IConfigurationProvider _configProvider;
+        private readonly ISkillTreeActions _skillTreeActions;
+        private readonly IHudStateActions _hudStateActions;
 
         private readonly Dictionary<int, int> _spellSlotMap;
         private readonly List<SpellPanelItem> _childItems;
@@ -55,23 +53,22 @@ namespace EndlessClient.HUD.Panels
         private readonly Texture2D _functionKeyLabelSheet;
         private Rectangle _functionKeyRow1Source, _functionKeyRow2Source;
 
-        private readonly XNALabel _selectedSpellName, _selectedSpellLevel, _totalSkillPoints;
-        private readonly XNAButton _levelUpButton1, _levelUpButton2;
+        private readonly XNALabel _selectedSpellName;
+        private readonly HudScaledLabel _selectedSpellLevel, _totalSkillPoints;
         private readonly ScrollBar _scrollBar;
 
         private HashSet<InventorySpell> _cachedSpells;
-        private CharacterStats _cachedStats;
+        private int _cachedAvailableSkillPoints = int.MinValue;
         private Option<int> _cachedSelectedSpell;
 
-        private bool _confirmedTraining;
         private int _lastScrollOffset;
         private Texture2D _activeSpellIcon;
 
         public INativeGraphicsManager NativeGraphicsManager { get; }
 
+        public bool ResizableHud { get; }
+
         public ActiveSpellsPanel(INativeGraphicsManager nativeGraphicsManager,
-                                 ITrainingController trainingController,
-                                 IEOMessageBoxFactory messageBoxFactory,
                                  IStatusLabelSetter statusLabelSetter,
                                  IPlayerInfoProvider playerInfoProvider,
                                  ICharacterProvider characterProvider,
@@ -81,12 +78,13 @@ namespace EndlessClient.HUD.Panels
                                  IHudControlProvider hudControlProvider,
                                  ISfxPlayer sfxPlayer,
                                  IConfigurationProvider configProvider,
+                                 ISkillTreeActions skillTreeActions,
+                                 IHudStateActions hudStateActions,
                                  IClientWindowSizeProvider clientWindowSizeProvider)
             : base(clientWindowSizeProvider.Resizable)
         {
             NativeGraphicsManager = nativeGraphicsManager;
-            _trainingController = trainingController;
-            _messageBoxFactory = messageBoxFactory;
+            ResizableHud = clientWindowSizeProvider.Resizable;
             _statusLabelSetter = statusLabelSetter;
             _playerInfoProvider = playerInfoProvider;
             _characterProvider = characterProvider;
@@ -96,6 +94,8 @@ namespace EndlessClient.HUD.Panels
             _hudControlProvider = hudControlProvider;
             _sfxPlayer = sfxPlayer;
             _configProvider = configProvider;
+            _skillTreeActions = skillTreeActions;
+            _hudStateActions = hudStateActions;
 
             _spellSlotMap = GetSpellSlotMap(_playerInfoProvider.LoggedInAccountName, _characterProvider.MainCharacter.Name, _configProvider.Host);
             _childItems = new List<SpellPanelItem>();
@@ -106,9 +106,16 @@ namespace EndlessClient.HUD.Panels
             _functionKeyRow1Source = new Rectangle(148, 51, 18, 13);
             _functionKeyRow2Source = new Rectangle(148 + 18 * 8, 51, 18, 13);
 
-            _selectedSpellName = new XNALabel(Constants.FontSize08pt5)
+            var resizable = clientWindowSizeProvider.Resizable;
+            var font = HudUiMetrics.PanelLabelFont(resizable);
+
+            BackgroundImage = NativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 62);
+            DrawArea = HudUiMetrics.ScaledPanelDrawArea(BackgroundImage, clientWindowSizeProvider.Resizable);
+            var uiScale = HudUiMetrics.ScaleFromPanel(BackgroundImage, DrawArea, resizable);
+
+            _selectedSpellName = new XNALabel(font)
             {
-                DrawArea = new Rectangle(9, 50, 81, 13),
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(9, 50, 81, 13), uiScale),
                 Visible = false,
                 Text = "",
                 AutoSize = false,
@@ -116,50 +123,36 @@ namespace EndlessClient.HUD.Panels
                 ForeColor = ColorConstants.LightGrayText,
             };
 
-            _selectedSpellLevel = new XNALabel(Constants.FontSize08pt5)
+            var valueScale = HudUiMetrics.PanelValueTextScale(resizable);
+            _selectedSpellLevel = new HudScaledLabel(font, valueScale)
             {
-                DrawArea = new Rectangle(32, 78, 42, 15),
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(32, 78, 42, 15), uiScale),
                 Visible = true,
                 Text = "0",
-                AutoSize = false,
                 TextAlign = LabelAlignment.MiddleLeft,
                 ForeColor = ColorConstants.LightGrayText,
             };
 
-            _totalSkillPoints = new XNALabel(Constants.FontSize08pt5)
+            _skillTreeActions.EnsureLoaded();
+            _totalSkillPoints = new HudScaledLabel(font, valueScale)
             {
-                DrawArea = new Rectangle(32, 96, 42, 15),
+                DrawArea = HudUiMetrics.ScaleRectangle(new Rectangle(32, 96, 42, 15), uiScale),
                 Visible = true,
-                Text = _characterProvider.MainCharacter.Stats[CharacterStat.SkillPoints].ToString(),
-                AutoSize = false,
+                Text = _skillTreeActions.GetAvailablePoints().ToString(),
                 TextAlign = LabelAlignment.MiddleLeft,
                 ForeColor = ColorConstants.LightGrayText,
             };
 
-            var buttonSheet = NativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 27, true);
-            _levelUpButton1 = new XNAButton(buttonSheet, new Vector2(71, 77), new Rectangle(215, 386, 19, 15), new Rectangle(234, 386, 19, 15))
+            // Mouse-wheel scrollbar only — no in-panel up/down arrows on spells.
+            var scrollPos = HudUiMetrics.ScalePoint(467, 2, uiScale);
+            var scrollSize = HudUiMetrics.ScalePoint(16, 115, uiScale);
+            _scrollBar = new ScrollBar(scrollPos, scrollSize, ScrollBarColors.LightOnMed, NativeGraphicsManager, uiScale, showArrowButtons: false)
             {
-                FlashSpeed = 500,
+                LinesToRender = 2,
                 Visible = false
-            };
-            _levelUpButton1.OnMouseDown += LevelUp_Click;
-
-            _levelUpButton2 = new XNAButton(buttonSheet, new Vector2(71, 95), new Rectangle(215, 386, 19, 15), new Rectangle(234, 386, 19, 15))
-            {
-                FlashSpeed = 500,
-                Visible = false
-            };
-            _levelUpButton2.OnMouseDown += LevelUp_Click;
-
-            _scrollBar = new ScrollBar(new Vector2(467, 2), new Vector2(16, 115), ScrollBarColors.LightOnMed, NativeGraphicsManager)
-            {
-                LinesToRender = 2
             };
             _scrollBar.UpdateDimensions(4);
             SetScrollWheelHandler(_scrollBar);
-
-            BackgroundImage = NativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 62);
-            DrawArea = new Rectangle(102, 330, BackgroundImage.Width, BackgroundImage.Height);
 
             Game.Exiting += SaveSpellsFile;
         }
@@ -176,12 +169,6 @@ namespace EndlessClient.HUD.Panels
 
             _totalSkillPoints.Initialize();
             _totalSkillPoints.SetParentControl(this);
-
-            _levelUpButton1.Initialize();
-            _levelUpButton1.SetParentControl(this);
-
-            _levelUpButton2.Initialize();
-            _levelUpButton2.SetParentControl(this);
 
             _scrollBar.Initialize();
             _scrollBar.SetParentControl(this);
@@ -280,14 +267,12 @@ namespace EndlessClient.HUD.Panels
                 UpdateSpellItemsForScroll();
             }
 
-            if (_cachedStats != _characterProvider.MainCharacter.Stats && _activeSpellIcon != null)
+            _skillTreeActions.EnsureLoaded();
+            var availableSkillPoints = _skillTreeActions.GetAvailablePoints();
+            if (availableSkillPoints != _cachedAvailableSkillPoints)
             {
-                _cachedStats = _characterProvider.MainCharacter.Stats;
-                var skillPoints = _cachedStats[CharacterStat.SkillPoints];
-                _totalSkillPoints.Text = skillPoints.ToString();
-
-                _levelUpButton1.Visible = skillPoints > 0;
-                _levelUpButton2.Visible = skillPoints > 0;
+                _cachedAvailableSkillPoints = availableSkillPoints;
+                _totalSkillPoints.Text = availableSkillPoints.ToString();
             }
 
             _cachedSelectedSpell.Match(
@@ -332,23 +317,35 @@ namespace EndlessClient.HUD.Panels
             if (_scrollBar.ScrollOffset >= 2)
                 return;
 
+            var uiScale = HudUiMetrics.ScaleFromPanel(BackgroundImage, DrawArea, ResizableHud);
+
+            // On the enlarged panel the chrome already paints F-keys inside each spell
+            // box; drawing the overlay again put giant labels on the top border.
+            if (uiScale > 1.01f)
+                return;
+
+            var labelSize = HudUiMetrics.ScalePoint(18, 13, uiScale);
+            var origin = DrawPositionWithParentOffset;
+
             for (int i = 0; i < 8; ++i)
             {
                 var offset = _functionKeyRow1Source.Width * i;
 
                 if (_scrollBar.ScrollOffset == 0)
                 {
+                    var pos = origin + HudUiMetrics.ScalePoint(101 + 45 * i, 9, uiScale);
                     _spriteBatch.Draw(_functionKeyLabelSheet,
-                        DrawPosition + new Vector2(100 + 45 * i, 8),
+                        new Rectangle((int)pos.X, (int)pos.Y, (int)labelSize.X, (int)labelSize.Y),
                         _functionKeyRow1Source.WithPosition((_functionKeyRow1Source.Location + new Point(offset, 0)).ToVector2()),
                         Color.White);
                 }
 
                 if (_scrollBar.ScrollOffset < 2)
                 {
-                    var yCoord = _scrollBar.ScrollOffset == 0 ? 90 : 38;
+                    var yCoord = _scrollBar.ScrollOffset == 0 ? 9 + 52 : 9;
+                    var pos = origin + HudUiMetrics.ScalePoint(101 + 45 * i, yCoord, uiScale);
                     _spriteBatch.Draw(_functionKeyLabelSheet,
-                        DrawPosition + new Vector2(100 + 45 * i, yCoord),
+                        new Rectangle((int)pos.X, (int)pos.Y, (int)labelSize.X, (int)labelSize.Y),
                         _functionKeyRow2Source.WithPosition((_functionKeyRow2Source.Location + new Point(offset, 0)).ToVector2()),
                         Color.White);
                 }
@@ -360,35 +357,15 @@ namespace EndlessClient.HUD.Panels
             if (_activeSpellIcon == null)
                 return;
 
+            var uiScale = HudUiMetrics.ScaleFromPanel(BackgroundImage, DrawArea, ResizableHud);
             var srcRect = new Rectangle(0, 0, _activeSpellIcon.Width / 2, _activeSpellIcon.Height);
-            var dstRect = new Rectangle(DrawAreaWithParentOffset.X + 32, DrawAreaWithParentOffset.Y + 14, srcRect.Width, srcRect.Height);
+            var size = HudUiMetrics.Scale(Math.Max(srcRect.Width, srcRect.Height), uiScale);
+            var dstRect = new Rectangle(
+                DrawAreaWithParentOffset.X + HudUiMetrics.Scale(32, uiScale),
+                DrawAreaWithParentOffset.Y + HudUiMetrics.Scale(14, uiScale),
+                size,
+                size);
             _spriteBatch.Draw(_activeSpellIcon, dstRect, srcRect, Color.White);
-        }
-
-        private void LevelUp_Click(object sender, EventArgs args)
-        {
-            if (!_confirmedTraining)
-            {
-                //apparently this is NOT stored in the edf files...
-                //NOTE: copy-pasted from EOCharacterStats button event handler. Should probably be in some shared function somewhere.
-                var dialog = _messageBoxFactory.CreateMessageBox("Do you want to train?",
-                    "Skill training",
-                    EODialogButtons.OkCancel);
-                dialog.DialogClosing += (_, e) =>
-                {
-                    if (e.Result == XNADialogResult.OK)
-                        _confirmedTraining = true;
-                };
-                dialog.ShowDialog();
-            }
-            else
-            {
-                _cachedSelectedSpell.MatchSome(slot =>
-                {
-                    _childItems.SingleOrNone(x => x.Slot == slot)
-                        .MatchSome(x => _trainingController.AddSkillPoint(x.Data.ID));
-                });
-            }
         }
 
         private void SetSelectedSpell(int slot)
@@ -404,8 +381,6 @@ namespace EndlessClient.HUD.Panels
                     _selectedSpellName.Visible = true;
 
                     _selectedSpellLevel.Text = spell.InventorySpell.Level.ToString();
-
-                    _levelUpButton1.Visible = _levelUpButton2.Visible = _characterProvider.MainCharacter.Stats[CharacterStat.SkillPoints] > 0;
                 });
         }
 
@@ -417,8 +392,6 @@ namespace EndlessClient.HUD.Panels
             _selectedSpellName.Visible = false;
 
             _selectedSpellLevel.Text = "0";
-
-            _levelUpButton1.Visible = _levelUpButton2.Visible = false;
         }
 
         private void SetSpellStatusLabelHover(object sender, MouseStateExtended e)

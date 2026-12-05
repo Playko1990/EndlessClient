@@ -48,6 +48,7 @@ namespace EndlessClient.HUD.Panels
         private readonly IStatusLabelSetter _statusLabelSetter;
         private readonly IItemStringService _itemStringService;
         private readonly IItemNameColorService _itemNameColorService;
+        private readonly IItemStatCompareService _itemStatCompareService;
         private readonly IInventoryService _inventoryService;
         private readonly IActiveDialogProvider _activeDialogProvider;
         private readonly ISpellSlotDataRepository _spellSlotDataRepository;
@@ -60,6 +61,9 @@ namespace EndlessClient.HUD.Panels
         private readonly IPartyDataProvider _partyDataProvider;
         private readonly IConfigurationProvider _configurationProvider;
         private readonly IClientWindowSizeProvider _clientWindowSizeProvider;
+        private readonly ISkillTreeActions _skillTreeActions;
+        private readonly ISkillTreeProvider _skillTreeProvider;
+        private readonly IHudStateActions _hudStateActions;
 
         public HudPanelFactory(INativeGraphicsManager nativeGraphicsManager,
                                IInventoryController inventoryController,
@@ -80,6 +84,7 @@ namespace EndlessClient.HUD.Panels
                                IStatusLabelSetter statusLabelSetter,
                                IItemStringService itemStringService,
                                IItemNameColorService itemNameColorService,
+                               IItemStatCompareService itemStatCompareService,
                                IInventoryService inventoryService,
                                IActiveDialogProvider activeDialogProvider,
                                ISpellSlotDataRepository spellSlotDataRepository,
@@ -91,7 +96,10 @@ namespace EndlessClient.HUD.Panels
                                IPartyActions partyActions,
                                IPartyDataProvider partyDataProvider,
                                IConfigurationProvider configurationProvider,
-                               IClientWindowSizeProvider clientWindowSizeProvider)
+                               IClientWindowSizeProvider clientWindowSizeProvider,
+                               ISkillTreeActions skillTreeActions,
+                               ISkillTreeProvider skillTreeProvider,
+                               IHudStateActions hudStateActions)
         {
             _nativeGraphicsManager = nativeGraphicsManager;
             _inventoryController = inventoryController;
@@ -112,6 +120,7 @@ namespace EndlessClient.HUD.Panels
             _statusLabelSetter = statusLabelSetter;
             _itemStringService = itemStringService;
             _itemNameColorService = itemNameColorService;
+            _itemStatCompareService = itemStatCompareService;
             _inventoryService = inventoryService;
             _activeDialogProvider = activeDialogProvider;
             _spellSlotDataRepository = spellSlotDataRepository;
@@ -124,6 +133,9 @@ namespace EndlessClient.HUD.Panels
             _partyDataProvider = partyDataProvider;
             _configurationProvider = configurationProvider;
             _clientWindowSizeProvider = clientWindowSizeProvider;
+            _skillTreeActions = skillTreeActions;
+            _skillTreeProvider = skillTreeProvider;
+            _hudStateActions = hudStateActions;
         }
 
         public NewsPanel CreateNewsPanel()
@@ -145,6 +157,7 @@ namespace EndlessClient.HUD.Panels
                 _statusLabelSetter,
                 _itemStringService,
                 _itemNameColorService,
+                _itemStatCompareService,
                 _inventoryService,
                 _inventorySlotRepository,
                 _playerInfoProvider,
@@ -155,6 +168,7 @@ namespace EndlessClient.HUD.Panels
                 _activeDialogProvider,
                 _sfxPlayer,
                 _configurationProvider,
+                _hudStateActions,
                 _clientWindowSizeProvider)
             { DrawOrder = HUD_CONTROL_LAYER };
         }
@@ -162,8 +176,6 @@ namespace EndlessClient.HUD.Panels
         public ActiveSpellsPanel CreateActiveSpellsPanel()
         {
             return new ActiveSpellsPanel(_nativeGraphicsManager,
-                _trainingController,
-                _messageBoxFactory,
                 _statusLabelSetter,
                 _playerInfoProvider,
                 _characterProvider,
@@ -173,18 +185,29 @@ namespace EndlessClient.HUD.Panels
                 _hudControlProvider,
                 _sfxPlayer,
                 _configurationProvider,
+                _skillTreeActions,
+                _hudStateActions,
                 _clientWindowSizeProvider)
             { DrawOrder = HUD_CONTROL_LAYER };
         }
 
         public PassiveSpellsPanel CreatePassiveSpellsPanel()
         {
-            return new PassiveSpellsPanel(_nativeGraphicsManager, _clientWindowSizeProvider) { DrawOrder = HUD_CONTROL_LAYER };
+            return new PassiveSpellsPanel(_nativeGraphicsManager,
+                _trainingController,
+                _messageBoxFactory,
+                _skillTreeActions,
+                _skillTreeProvider,
+                _characterProvider,
+                _hudStateActions,
+                _sfxPlayer,
+                _clientWindowSizeProvider)
+            { DrawOrder = HUD_CONTROL_LAYER };
         }
 
         public ChatPanel CreateChatPanel()
         {
-            var chatFont = _contentProvider.Fonts[Constants.FontSize08];
+            var chatFont = _contentProvider.Fonts[HudUiMetrics.ChatPanelFont(_clientWindowSizeProvider.Resizable)];
 
             return new ChatPanel(_nativeGraphicsManager,
                                  _chatActions,
@@ -192,6 +215,8 @@ namespace EndlessClient.HUD.Panels
                                  _chatProvider,
                                  _hudControlProvider,
                                  chatFont,
+                                 _hudStateActions,
+                                 _sfxPlayer,
                                  _clientWindowSizeProvider)
             { DrawOrder = HUD_CONTROL_LAYER };
         }
@@ -204,6 +229,10 @@ namespace EndlessClient.HUD.Panels
                                   _experienceTableProvider,
                                   _messageBoxFactory,
                                   _trainingController,
+                                  _skillTreeActions,
+                                  _skillTreeProvider,
+                                  _hudStateActions,
+                                  _sfxPlayer,
                                   _clientWindowSizeProvider)
             { DrawOrder = HUD_CONTROL_LAYER };
         }

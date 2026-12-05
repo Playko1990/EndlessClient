@@ -34,8 +34,9 @@ namespace EndlessClient.UIControls
 
             if (_clientWindowSizeProvider.Resizable)
             {
-                DrawArea = new Rectangle(40, _clientWindowSizeProvider.Height - 15, 1, 1);
-                _clientWindowSizeProvider.GameWindowSizeChanged += (_, _) => DrawArea = new Rectangle(40, _clientWindowSizeProvider.Height - 15, 1, 1);
+                KeepInClientWindowBounds = false;
+                PlaceText();
+                _clientWindowSizeProvider.GameWindowSizeChanged += (_, _) => PlaceText();
 
                 _hudBackground = _nativeGraphicsManager.TextureFromResource(GFXTypes.PostLoginUI, 1, false, true);
             }
@@ -43,6 +44,14 @@ namespace EndlessClient.UIControls
             {
                 DrawArea = new Rectangle(97, _clientWindowSizeProvider.Height - 26, 1, 1);
             }
+        }
+
+        private void PlaceText()
+        {
+            var bar = HudUiMetrics.ResizableStatusBarArea(
+                _clientWindowSizeProvider.Width,
+                _clientWindowSizeProvider.Height);
+            DrawArea = new Rectangle(bar.X + 40, bar.Y + 2, 1, 1);
         }
 
         protected override void OnUnconditionalUpdateControl(GameTime gameTime)
@@ -64,15 +73,25 @@ namespace EndlessClient.UIControls
         {
             if (_clientWindowSizeProvider.Resizable)
             {
-                var bgDrawArea = new Rectangle(0, _clientWindowSizeProvider.Height - 20, _clientWindowSizeProvider.Width, 20);
+                var bgDrawArea = HudUiMetrics.ResizableStatusBarArea(
+                    _clientWindowSizeProvider.Width,
+                    _clientWindowSizeProvider.Height);
 
-                _spriteBatch.Begin(samplerState: SamplerState.LinearWrap);
+                _spriteBatch.Begin(samplerState: SamplerState.LinearClamp);
                 _spriteBatch.Draw(_hudBackground, bgDrawArea, _background, Color.White);
                 _spriteBatch.End();
 
                 _spriteBatch.Begin();
-                _spriteBatch.Draw(_hudBackground, bgDrawArea.Location.ToVector2(), _leftSide, Color.White);
-                _spriteBatch.Draw(_hudBackground, new Vector2(_clientWindowSizeProvider.Width - _rightSide.Width, bgDrawArea.Y), _rightSide, Color.White);
+                _spriteBatch.Draw(
+                    _hudBackground,
+                    new Rectangle(bgDrawArea.X, bgDrawArea.Y, _leftSide.Width, bgDrawArea.Height),
+                    _leftSide,
+                    Color.White);
+                _spriteBatch.Draw(
+                    _hudBackground,
+                    new Rectangle(bgDrawArea.Right - _rightSide.Width, bgDrawArea.Y, _rightSide.Width, bgDrawArea.Height),
+                    _rightSide,
+                    Color.White);
                 _spriteBatch.End();
             }
 

@@ -144,9 +144,9 @@ namespace EOLib.Domain.Character
         public const int PetHealPerRank = 1;
         public const int PetHealMaxRank = 100;
 
-        // Instance Kill: dumbed down to +0.05%/pt (5% max at 100).
-        public const double InstanceKillPercentPerRank = 0.05;
-        public const double InstanceKillCapPercent = 5;
+        // Instance Kill: +0.025%/pt (2.5% max at 100).
+        public const double InstanceKillPercentPerRank = 0.025;
+        public const double InstanceKillCapPercent = 2.5;
         public const int InstanceKillMaxRank = 100;
 
         // Spell Damage: already 0/100 at +1%/pt

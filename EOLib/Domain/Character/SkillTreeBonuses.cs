@@ -70,7 +70,7 @@ namespace EOLib.Domain.Character
                 maxHpPercent: RankBonus(getRank, SkillTreeStat.MaxHP, SkillTreeFormulas.MaxHpPercentPerRank, SkillTreeFormulas.MaxHpCapPercent),
                 heavyDamagePercent: RankBonus(getRank, SkillTreeStat.HeavyDamage, SkillTreeFormulas.HeavyDamagePercentPerRank, SkillTreeFormulas.HeavyDamageCapPercent),
                 maxTpPercent: getRank(SkillTreeStat.MaxTP) * SkillTreeFormulas.MaxTpPercentPerRank,
-                spellAttackPercent: getRank(SkillTreeStat.SpellAttack) * SkillTreeFormulas.SpellAttackPercentPerRank,
+                spellAttackPercent: RankBonus(getRank, SkillTreeStat.SpellAttack, SkillTreeFormulas.SpellAttackPercentPerRank, SkillTreeFormulas.SpellAttackCapPercent),
                 petDamage: getRank(SkillTreeStat.PetDamage) * SkillTreeFormulas.PetDamagePerRank,
                 petHeal: getRank(SkillTreeStat.PetHeal) * SkillTreeFormulas.PetHealPerRank,
                 instanceKillPercent: RankBonus(getRank, SkillTreeStat.InstanceKill, SkillTreeFormulas.InstanceKillPercentPerRank, SkillTreeFormulas.InstanceKillCapPercent),
@@ -134,8 +134,10 @@ namespace EOLib.Domain.Character
         public const double MaxTpPercentPerRank = 1;
         public const int MaxTpMaxRank = 100;
 
-        // Spell Atk: was 0/40 at +0.5%/pt (20% max) → +0.2%/pt
+        // Spell Atk: melee chance to cast a random learned attack spell.
+        // Was 0/40 at +0.5%/pt (20% max) → +0.2%/pt on 0/100.
         public const double SpellAttackPercentPerRank = 0.2;
+        public const double SpellAttackCapPercent = 20;
         public const int SpellAttackMaxRank = 100;
 
         // Pet Damage / Heal: already 0/100 at +1 flat/pt

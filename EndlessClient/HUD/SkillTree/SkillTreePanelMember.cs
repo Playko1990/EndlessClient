@@ -309,7 +309,7 @@ namespace EndlessClient.HUD.SkillTree
             SkillTreeStat.MaxHP => "Raises maximum health.",
             SkillTreeStat.HeavyDamage => "Chance of a heavier hit.",
             SkillTreeStat.MaxTP => "Raises maximum TP.",
-            SkillTreeStat.SpellAttack => "On melee hit, chance to cast a random learned attack spell.",
+            SkillTreeStat.SpellAttack => "chance to use attack spell",
             SkillTreeStat.PetDamage => "Your pet deals more damage.",
             SkillTreeStat.PetHeal => "Your pet heals for more.",
             SkillTreeStat.InstanceKill => "Chance to instantly finish an enemy.",

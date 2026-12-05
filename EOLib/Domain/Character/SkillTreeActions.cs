@@ -190,6 +190,9 @@ namespace EOLib.Domain.Character
 
         private void Load(string key)
         {
+            // Remakes/deletes are handled by ClearForCharacter. Do NOT reconcile/wipe ranks
+            // against remaining skp or level ceilings — spending lowers remaining while
+            // TotalSpent rises, which falsely cleared the 0/100 UI while server ranks stuck.
             _skillTreeRepository.ClearRanks();
             _skillTreeRepository.ClearPurchases();
             _skillTreeRepository.LoadedKey = key;
@@ -222,32 +225,6 @@ namespace EOLib.Domain.Character
                     _skillTreeRepository.SetPurchased(skillStat, true);
                 }
             }
-
-            ReconcileWithServerPoints();
-        }
-
-        /// <summary>
-        /// Wipe remake leftovers only. Do NOT use remaining skill points in the ceiling:
-        /// spending lowers remaining while TotalSpent rises, so level+remaining falsely wiped
-        /// ranks around the halfway mark (~30 with a typical admin starter pack).
-        /// ClearForCharacter already clears ini on character delete; this only catches stale
-        /// ranks that no character of this level could ever have spent.
-        /// </summary>
-        private void ReconcileWithServerPoints()
-        {
-            var character = _characterProvider.MainCharacter;
-            if (character == null)
-                return;
-
-            var level = Math.Max(0, character.Stats[CharacterStat.Level]);
-            // Generous lifetime ceiling: enough for a full 0/100 tree several times over
-            // once leveled, and at least 100 for admin-granted starter packs on low levels.
-            var maxEarnable = Math.Max(100, level * SkillTreeFormulas.DefaultMaxRank);
-            if (_skillTreeProvider.TotalSpent <= maxEarnable)
-                return;
-
-            _skillTreeRepository.ClearRanks();
-            Save();
         }
 
         /// <summary>

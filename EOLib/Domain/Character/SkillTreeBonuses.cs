@@ -135,9 +135,9 @@ namespace EOLib.Domain.Character
         public const int MaxTpMaxRank = 100;
 
         // Spell Atk: melee chance to cast a random learned attack spell.
-        // Was 0/40 at +0.5%/pt (20% max) → +0.2%/pt on 0/100.
-        public const double SpellAttackPercentPerRank = 0.2;
-        public const double SpellAttackCapPercent = 20;
+        // 0/100 at +0.05%/pt (5% max).
+        public const double SpellAttackPercentPerRank = 0.05;
+        public const double SpellAttackCapPercent = 5;
         public const int SpellAttackMaxRank = 100;
 
         // Pet Damage / Heal: already 0/100 at +1 flat/pt

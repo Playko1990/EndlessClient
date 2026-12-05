@@ -84,95 +84,80 @@ namespace EOLib.Domain.Character
 
     public static class SkillTreeFormulas
     {
-        // Crit Chance: +0.5%/pt, hard cap 20%
-        public const double CritChancePercentPerRank = 0.5;
+        // Every skill uses 0/100 points. Per-point rates keep the previous maxed effect at 100.
+
+        // Crit Chance: was 0/40 at +0.5%/pt (20% max) → +0.2%/pt
+        public const double CritChancePercentPerRank = 0.2;
         public const double CritChanceCapPercent = 20;
-        public const int CritChanceMaxRank = 40; // 20 / 0.5
+        public const int CritChanceMaxRank = 100;
 
-        // Crit Damage: +0.5%/pt, hard cap 25%
-        public const double CritDamagePercentPerRank = 0.5;
+        // Crit Damage: was 0/50 at +0.5%/pt (25% max) → +0.25%/pt
+        public const double CritDamagePercentPerRank = 0.25;
         public const double CritDamageCapPercent = 25;
-        public const int CritDamageMaxRank = 50; // 25 / 0.5
+        public const int CritDamageMaxRank = 100;
 
-        // Move / Atk Speed: +1%/pt, hard cap +100% (double)
+        // Move / Atk Speed: already 0/100 at +1%/pt
         public const double MoveSpeedPercentPerRank = 1;
         public const double MoveSpeedCapPercent = 100;
-        public const int MoveSpeedMaxRank = 100; // 100 / 1
+        public const int MoveSpeedMaxRank = 100;
 
         public const double AttackSpeedPercentPerRank = 1;
         public const double AttackSpeedCapPercent = 100;
         public const int AttackSpeedMaxRank = 100;
 
-        // Gold Drop: +0.5%/pt, hard cap 50%
+        // Gold Drop: already 0/100 at +0.5%/pt (50% max)
         public const double GoldDropPercentPerRank = 0.5;
         public const double GoldDropCapPercent = 50;
-        public const int GoldDropMaxRank = 100; // 50 / 0.5
+        public const int GoldDropMaxRank = 100;
 
-        // Exp Gain: +0.5%/pt, hard cap 35%
-        public const double ExpGainPercentPerRank = 0.5;
+        // Exp Gain: was 0/70 at +0.5%/pt (35% max) → +0.35%/pt
+        public const double ExpGainPercentPerRank = 0.35;
         public const double ExpGainCapPercent = 35;
-        public const int ExpGainMaxRank = 70; // 35 / 0.5
+        public const int ExpGainMaxRank = 100;
 
-        // Luck: +0.1%/pt, hard cap 20%
-        public const double LuckPercentPerRank = 0.1;
+        // Luck: was 0/200 at +0.1%/pt (20% max) → +0.2%/pt
+        public const double LuckPercentPerRank = 0.2;
         public const double LuckCapPercent = 20;
-        public const int LuckMaxRank = 200; // 20 / 0.1
+        public const int LuckMaxRank = 100;
 
-        // Max HP: +0.3%/pt, max 100 points spent
+        // Max HP: already 0/100 at +0.3%/pt (30% max)
         public const double MaxHpPercentPerRank = 0.3;
-        public const double MaxHpCapPercent = 30; // 0.3 * 100
+        public const double MaxHpCapPercent = 30;
         public const int MaxHpMaxRank = 100;
 
-        // Heavy Damage: +0.5%/pt, hard cap 20%
-        public const double HeavyDamagePercentPerRank = 0.5;
+        // Heavy Damage: was 0/40 at +0.5%/pt (20% max) → +0.2%/pt
+        public const double HeavyDamagePercentPerRank = 0.2;
         public const double HeavyDamageCapPercent = 20;
-        public const int HeavyDamageMaxRank = 40; // 20 / 0.5
+        public const int HeavyDamageMaxRank = 100;
 
-        // Max TP: +1%/pt, max 100 points spent
+        // Max TP: already 0/100 at +1%/pt
         public const double MaxTpPercentPerRank = 1;
         public const int MaxTpMaxRank = 100;
 
-        // Spell Atk: +0.5%/pt, max 40 points spent
-        public const double SpellAttackPercentPerRank = 0.5;
-        public const int SpellAttackMaxRank = 40;
+        // Spell Atk: was 0/40 at +0.5%/pt (20% max) → +0.2%/pt
+        public const double SpellAttackPercentPerRank = 0.2;
+        public const int SpellAttackMaxRank = 100;
 
-        // Pet Damage / Heal: +1 flat/pt, max 100 points
+        // Pet Damage / Heal: already 0/100 at +1 flat/pt
         public const int PetDamagePerRank = 1;
         public const int PetDamageMaxRank = 100;
         public const int PetHealPerRank = 1;
         public const int PetHealMaxRank = 100;
 
-        // Instance Kill: +0.2%/pt, max 50 points spent
-        public const double InstanceKillPercentPerRank = 0.2;
-        public const int InstanceKillMaxRank = 50;
+        // Instance Kill: was 0/50 at +0.2%/pt (10% max) → +0.1%/pt
+        public const double InstanceKillPercentPerRank = 0.1;
+        public const int InstanceKillMaxRank = 100;
 
-        // Spell Damage: +1%/pt, max 100 points
+        // Spell Damage: already 0/100 at +1%/pt
         public const double SpellPowerPercentPerRank = 1;
         public const int SpellPowerMaxRank = 100;
 
-        // Spell Heal: +2 flat/pt, max 100 points
+        // Spell Heal: already 0/100 at +2 flat/pt
         public const int SpellHealPerRank = 2;
         public const int SpellHealMaxRank = 100;
 
-        public static int GetMaxRank(SkillTreeStat stat) => stat switch
-        {
-            SkillTreeStat.CritChance => CritChanceMaxRank,
-            SkillTreeStat.CritDamage => CritDamageMaxRank,
-            SkillTreeStat.MoveSpeed => MoveSpeedMaxRank,
-            SkillTreeStat.AttackSpeed => AttackSpeedMaxRank,
-            SkillTreeStat.GoldDrop => GoldDropMaxRank,
-            SkillTreeStat.ExpGain => ExpGainMaxRank,
-            SkillTreeStat.Luck => LuckMaxRank,
-            SkillTreeStat.MaxHP => MaxHpMaxRank,
-            SkillTreeStat.HeavyDamage => HeavyDamageMaxRank,
-            SkillTreeStat.MaxTP => MaxTpMaxRank,
-            SkillTreeStat.SpellAttack => SpellAttackMaxRank,
-            SkillTreeStat.PetDamage => PetDamageMaxRank,
-            SkillTreeStat.PetHeal => PetHealMaxRank,
-            SkillTreeStat.InstanceKill => InstanceKillMaxRank,
-            SkillTreeStat.SpellPower => SpellPowerMaxRank,
-            SkillTreeStat.SpellHeal => SpellHealMaxRank,
-            _ => 100
-        };
+        public const int DefaultMaxRank = 100;
+
+        public static int GetMaxRank(SkillTreeStat stat) => DefaultMaxRank;
     }
 }

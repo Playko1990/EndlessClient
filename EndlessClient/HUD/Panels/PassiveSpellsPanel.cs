@@ -242,8 +242,15 @@ namespace EndlessClient.HUD.Panels
             {
                 var rank = _skillTreeProvider.GetRank(member.Stat);
                 var maxRank = SkillTreeFormulas.GetMaxRank(member.Stat);
-                var canTrain = available > 0 && rank < maxRank;
-                member.UpdateDisplay(rank, SkillTreePanelMember.FormatBonus(member.Stat, rank), canTrain);
+                var locked = _skillTreeActions.IsSkillLocked(member.Stat);
+                var canTrain = !locked && available > 0 && rank < maxRank;
+                var goldCost = locked ? _skillTreeActions.GetUnlockGoldCost(member.Stat) : 0;
+                member.UpdateDisplay(
+                    rank,
+                    SkillTreePanelMember.FormatBonus(member.Stat, rank),
+                    canTrain,
+                    locked,
+                    goldCost);
             }
         }
 
@@ -251,6 +258,12 @@ namespace EndlessClient.HUD.Panels
         {
             if (!(sender is SkillTreePanelMember member))
                 return;
+
+            if (_skillTreeActions.IsSkillLocked(member.Stat))
+            {
+                TryPurchaseLockedSkill(member.Stat);
+                return;
+            }
 
             var rank = _skillTreeProvider.GetRank(member.Stat);
             if (rank >= SkillTreeFormulas.GetMaxRank(member.Stat))
@@ -274,6 +287,37 @@ namespace EndlessClient.HUD.Panels
 
             _trainingController.AddSkillTreePoint(member.Stat);
             RefreshDisplays(force: true);
+        }
+
+        private void TryPurchaseLockedSkill(SkillTreeStat stat)
+        {
+            var cost = _skillTreeActions.GetUnlockGoldCost(stat);
+            var name = SkillTreePanelMember.GetDisplayName(stat);
+            var dialog = _messageBoxFactory.CreateMessageBox(
+                cost > 0
+                    ? $"Unlock {name} for {cost} gold?"
+                    : $"Unlock {name}?",
+                "Skill unlock",
+                EODialogButtons.OkCancel);
+
+            dialog.DialogClosing += (_, args) =>
+            {
+                if (args.Result != XNADialogResult.OK)
+                    return;
+
+                if (!_skillTreeActions.TryPurchaseSkill(stat))
+                {
+                    var fail = _messageBoxFactory.CreateMessageBox(
+                        "Not enough gold.",
+                        "Skill unlock",
+                        EODialogButtons.Ok);
+                    fail.ShowDialog();
+                    return;
+                }
+
+                RefreshDisplays(force: true);
+            };
+            dialog.ShowDialog();
         }
     }
 }

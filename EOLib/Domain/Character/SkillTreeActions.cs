@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using AutomaticTypeMapper;
 using EOLib.Config;
+using EOLib.Domain.Chat;
+using EOLib.Domain.Item;
 using EOLib.Domain.Login;
 using EOLib.Shared;
 
@@ -10,23 +13,40 @@ namespace EOLib.Domain.Character
     [AutoMappedType]
     public class SkillTreeActions : ISkillTreeActions
     {
+        private const string PurchasedPrefix = "Purchased";
+
         private readonly ISkillTreeRepository _skillTreeRepository;
         private readonly ISkillTreeProvider _skillTreeProvider;
         private readonly ICharacterProvider _characterProvider;
+        private readonly ICharacterRepository _characterRepository;
         private readonly IPlayerInfoProvider _playerInfoProvider;
         private readonly IConfigurationProvider _configurationProvider;
+        private readonly ISkillTreeLockConfig _lockConfig;
+        private readonly ICharacterInventoryProvider _inventoryProvider;
+        private readonly IItemActions _itemActions;
+        private readonly IChatActions _chatActions;
 
         public SkillTreeActions(ISkillTreeRepository skillTreeRepository,
                                 ISkillTreeProvider skillTreeProvider,
                                 ICharacterProvider characterProvider,
+                                ICharacterRepository characterRepository,
                                 IPlayerInfoProvider playerInfoProvider,
-                                IConfigurationProvider configurationProvider)
+                                IConfigurationProvider configurationProvider,
+                                ISkillTreeLockConfig lockConfig,
+                                ICharacterInventoryProvider inventoryProvider,
+                                IItemActions itemActions,
+                                IChatActions chatActions)
         {
             _skillTreeRepository = skillTreeRepository;
             _skillTreeProvider = skillTreeProvider;
             _characterProvider = characterProvider;
+            _characterRepository = characterRepository;
             _playerInfoProvider = playerInfoProvider;
             _configurationProvider = configurationProvider;
+            _lockConfig = lockConfig;
+            _inventoryProvider = inventoryProvider;
+            _itemActions = itemActions;
+            _chatActions = chatActions;
         }
 
         public void EnsureLoaded()
@@ -42,13 +62,48 @@ namespace EOLib.Domain.Character
         {
             EnsureLoaded();
             ReconcileWithServerPoints();
-            return _skillTreeProvider.GetAvailablePoints(
-                _characterProvider.MainCharacter.Stats[CharacterStat.SkillPoints]);
+            // SkillPoints is remaining unspent. Server #skill sync consumes from the same pool.
+            return Math.Max(0, _characterProvider.MainCharacter.Stats[CharacterStat.SkillPoints]);
+        }
+
+        public bool IsSkillLocked(SkillTreeStat stat)
+        {
+            EnsureLoaded();
+            if (!_lockConfig.Enabled)
+                return false;
+
+            return !_skillTreeProvider.IsPurchased(stat);
+        }
+
+        public int GetUnlockGoldCost(SkillTreeStat stat) => _lockConfig.GetGoldCost(stat);
+
+        public bool TryPurchaseSkill(SkillTreeStat stat)
+        {
+            EnsureLoaded();
+
+            if (!_lockConfig.Enabled || _skillTreeProvider.IsPurchased(stat))
+                return true;
+
+            var cost = _lockConfig.GetGoldCost(stat);
+            var gold = _inventoryProvider.ItemInventory.FirstOrDefault(x => x.ItemID == 1);
+            var have = gold?.Amount ?? 0;
+            if (have < cost)
+                return false;
+
+            if (cost > 0)
+                _itemActions.JunkItem(1, cost);
+
+            _skillTreeRepository.SetPurchased(stat, true);
+            Save();
+            return true;
         }
 
         public bool TrySpendPoint(SkillTreeStat stat)
         {
             EnsureLoaded();
+
+            if (IsSkillLocked(stat))
+                return false;
 
             if (GetAvailablePoints() <= 0)
                 return false;
@@ -59,6 +114,16 @@ namespace EOLib.Domain.Character
 
             _skillTreeRepository.SetRank(stat, currentRank + 1);
             Save();
+            SyncRankToServer(stat);
+            // Optimistic local decrement so the HUD updates before STATSKILL_ACCEPT arrives.
+            // Server refresh (when present) overwrites with the authoritative remaining value.
+            var character = _characterRepository.MainCharacter;
+            if (character != null)
+            {
+                var remaining = Math.Max(0, character.Stats[CharacterStat.SkillPoints] - 1);
+                _characterRepository.MainCharacter = character.WithStats(
+                    character.Stats.WithNewStat(CharacterStat.SkillPoints, remaining));
+            }
             return true;
         }
 
@@ -76,7 +141,10 @@ namespace EOLib.Domain.Character
 
             var section = file.Sections[key];
             foreach (SkillTreeStat skillStat in Enum.GetValues(typeof(SkillTreeStat)))
+            {
                 section[skillStat.ToString()] = _skillTreeProvider.GetRank(skillStat).ToString();
+                section[PurchasedKey(skillStat)] = _skillTreeProvider.IsPurchased(skillStat) ? "1" : "0";
+            }
 
             file.Save();
             _skillTreeRepository.LoadedKey = key;
@@ -124,6 +192,7 @@ namespace EOLib.Domain.Character
         private void Load(string key)
         {
             _skillTreeRepository.ClearRanks();
+            _skillTreeRepository.ClearPurchases();
             _skillTreeRepository.LoadedKey = key;
 
             var file = new IniReader(Constants.SkillTreeFile);
@@ -141,14 +210,26 @@ namespace EOLib.Domain.Character
                         skillStat,
                         Math.Min(rank, SkillTreeFormulas.GetMaxRank(skillStat)));
                 }
+
+                if (section.TryGetValue(PurchasedKey(skillStat), out var purchasedRaw) &&
+                    (purchasedRaw == "1" ||
+                     string.Equals(purchasedRaw, "true", StringComparison.OrdinalIgnoreCase)))
+                {
+                    _skillTreeRepository.SetPurchased(skillStat, true);
+                }
+                else if (_skillTreeProvider.GetRank(skillStat) > 0)
+                {
+                    // Already invested ranks imply the skill was unlocked before gold-locks existed.
+                    _skillTreeRepository.SetPurchased(skillStat, true);
+                }
             }
 
             ReconcileWithServerPoints();
         }
 
         /// <summary>
-        /// Local ranks are client-only. If spent points exceed what the server says the
-        /// character has earned (e.g. leftover data after a remade character), wipe them.
+        /// Local ranks persist in skilltree.ini. If spent ranks exceed anything the character could
+        /// have earned (level + remaining skill points), treat them as leftover remake data and wipe.
         /// </summary>
         private void ReconcileWithServerPoints()
         {
@@ -156,13 +237,58 @@ namespace EOLib.Domain.Character
             if (character == null)
                 return;
 
-            var serverSkillPoints = character.Stats[CharacterStat.SkillPoints];
-            if (_skillTreeProvider.TotalSpent <= serverSkillPoints)
+            var level = character.Stats[CharacterStat.Level];
+            var remaining = character.Stats[CharacterStat.SkillPoints];
+            var earnedCeiling = Math.Max(level, 0) + Math.Max(remaining, 0);
+            if (_skillTreeProvider.TotalSpent <= earnedCeiling)
                 return;
 
             _skillTreeRepository.ClearRanks();
             Save();
         }
+
+        /// <summary>
+        /// Pathways applies combat skills (including Instance Kill) from server ranks.
+        /// Mirror each spent point with #skill so the live server matches the HUD.
+        /// </summary>
+        private void SyncRankToServer(SkillTreeStat stat)
+        {
+            var node = GetServerSkillCommand(stat);
+            if (string.IsNullOrEmpty(node))
+                return;
+
+            try
+            {
+                _chatActions.SendChatToServer($"#skill {node} 1", string.Empty, ChatType.Command);
+            }
+            catch
+            {
+                // Spending still succeeds locally; server sync is best-effort for combat effects.
+            }
+        }
+
+        private static string GetServerSkillCommand(SkillTreeStat stat) => stat switch
+        {
+            SkillTreeStat.CritChance => "crit",
+            SkillTreeStat.CritDamage => "critdamage",
+            SkillTreeStat.MoveSpeed => "speed",
+            SkillTreeStat.AttackSpeed => "attack",
+            SkillTreeStat.GoldDrop => "gold",
+            SkillTreeStat.ExpGain => "exp",
+            SkillTreeStat.Luck => "luck",
+            SkillTreeStat.MaxHP => "hp",
+            SkillTreeStat.HeavyDamage => "heavy",
+            SkillTreeStat.MaxTP => "tp",
+            SkillTreeStat.SpellAttack => "spell",
+            SkillTreeStat.PetDamage => "petdamage",
+            SkillTreeStat.PetHeal => "petheal",
+            SkillTreeStat.InstanceKill => "instance",
+            SkillTreeStat.SpellPower => "spelldmg",
+            SkillTreeStat.SpellHeal => "spellheal",
+            _ => null
+        };
+
+        private static string PurchasedKey(SkillTreeStat stat) => PurchasedPrefix + stat;
 
         private string CurrentKey()
         {
@@ -206,6 +332,12 @@ namespace EOLib.Domain.Character
         void EnsureLoaded();
 
         int GetAvailablePoints();
+
+        bool IsSkillLocked(SkillTreeStat stat);
+
+        int GetUnlockGoldCost(SkillTreeStat stat);
+
+        bool TryPurchaseSkill(SkillTreeStat stat);
 
         bool TrySpendPoint(SkillTreeStat stat);
 

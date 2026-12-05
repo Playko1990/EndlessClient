@@ -22,17 +22,22 @@ namespace EndlessClient.HUD.SkillTree
         private static readonly Color GaugeEmpty = new Color(40, 28, 16, 180);
         private static readonly Color GaugeFill = new Color(70, 150, 55, 230);
         private static readonly Color GaugeMaxed = new Color(210, 170, 40, 240);
+        private static readonly Color ChainColor = new Color(210, 190, 140, 230);
+        private static readonly Color GoldCostColor = new Color(255, 220, 90, 255);
 
         private readonly bool _resizable;
         private readonly XNALabel _nameLabel;
         private readonly XNALabel _rankLabel;
         private readonly XNALabel _bonusLabel;
+        private readonly XNALabel _goldCostLabel;
         private readonly ClickableArea _clickArea;
         private readonly Texture2D _pixel;
 
         private int _rank;
         private bool _canTrain;
         private bool _isMaxed;
+        private bool _isLocked;
+        private int _goldCost;
 
         public SkillTreeStat Stat { get; }
 
@@ -79,11 +84,23 @@ namespace EndlessClient.HUD.SkillTree
             };
             _bonusLabel.SetParentControl(this);
 
+            var gauge = GaugeArea();
+            _goldCostLabel = new XNALabel(font)
+            {
+                AutoSize = false,
+                DrawArea = gauge,
+                ForeColor = GoldCostColor,
+                TextAlign = LabelAlignment.MiddleCenter,
+                Text = string.Empty,
+                Visible = false
+            };
+            _goldCostLabel.SetParentControl(this);
+
             // Full-cell hit target so labels don't block training clicks.
             _clickArea = new ClickableArea(new Rectangle(0, 0, DrawArea.Width, DrawArea.Height));
             _clickArea.OnMouseDown += (_, _) =>
             {
-                if (_canTrain)
+                if (_canTrain || _isLocked)
                     TrainClicked?.Invoke(this, EventArgs.Empty);
             };
             _clickArea.SetParentControl(this);
@@ -99,19 +116,32 @@ namespace EndlessClient.HUD.SkillTree
             _nameLabel.Initialize();
             _rankLabel.Initialize();
             _bonusLabel.Initialize();
+            _goldCostLabel.Initialize();
             _clickArea.Initialize();
             base.Initialize();
         }
 
-        public void UpdateDisplay(int rank, string bonusText, bool canTrain)
+        public void UpdateDisplay(int rank, string bonusText, bool canTrain, bool isLocked = false, int goldCost = 0)
         {
             var maxRank = SkillTreeFormulas.GetMaxRank(Stat);
             _rank = Math.Max(0, Math.Min(rank, maxRank));
             _isMaxed = _rank >= maxRank;
-            _canTrain = canTrain && !_isMaxed;
+            _isLocked = isLocked;
+            _goldCost = Math.Max(0, goldCost);
+            _canTrain = !_isLocked && canTrain && !_isMaxed;
 
             _rankLabel.Text = $"{_rank}/{maxRank}";
-            if (_isMaxed)
+            _goldCostLabel.Visible = _isLocked;
+            _goldCostLabel.Text = _isLocked ? $"{_goldCost}g" : string.Empty;
+            _goldCostLabel.ForeColor = GoldCostColor;
+
+            if (_isLocked)
+            {
+                _bonusLabel.Text = "LOCKED";
+                _bonusLabel.ForeColor = GoldCostColor;
+                _rankLabel.ForeColor = ColorConstants.LightGrayText;
+            }
+            else if (_isMaxed)
             {
                 _bonusLabel.Text = "MAXED";
                 _bonusLabel.ForeColor = GaugeMaxed;
@@ -129,6 +159,8 @@ namespace EndlessClient.HUD.SkillTree
         {
             _spriteBatch.Begin();
             DrawGauge();
+            if (_isLocked)
+                DrawChainLock();
             _spriteBatch.End();
 
             base.OnDrawControl(gameTime);
@@ -153,6 +185,12 @@ namespace EndlessClient.HUD.SkillTree
 
             _spriteBatch.Draw(_pixel, abs, GaugeEmpty);
 
+            if (_isLocked)
+            {
+                // Gold cost sits in the progress box with no chain over it.
+                return;
+            }
+
             if (_rank <= 0)
                 return;
 
@@ -162,6 +200,35 @@ namespace EndlessClient.HUD.SkillTree
             _spriteBatch.Draw(_pixel, fill, _isMaxed ? GaugeMaxed : GaugeFill);
         }
 
+        private void DrawChainLock()
+        {
+            var cell = DrawAreaWithParentOffset;
+            var gauge = GaugeArea();
+            var gaugeTop = cell.Y + gauge.Y;
+            var gaugeBottom = gaugeTop + gauge.Height;
+
+            // Two chain strokes as an X across the skill box, stopping clear of the gold gauge.
+            DrawChainSegment(cell.X + 3, cell.Y + 3, cell.Right - 3, gaugeTop - 2);
+            DrawChainSegment(cell.Right - 3, cell.Y + 3, cell.X + 3, gaugeTop - 2);
+            DrawChainSegment(cell.X + 3, gaugeBottom + 2, cell.Right - 3, cell.Bottom - 3);
+            DrawChainSegment(cell.Right - 3, gaugeBottom + 2, cell.X + 3, cell.Bottom - 3);
+        }
+
+        private void DrawChainSegment(int x0, int y0, int x1, int y1)
+        {
+            var dx = x1 - x0;
+            var dy = y1 - y0;
+            var steps = Math.Max(1, Math.Max(Math.Abs(dx), Math.Abs(dy)));
+            for (var i = 0; i <= steps; i++)
+            {
+                var t = i / (float)steps;
+                var x = (int)Math.Round(x0 + dx * t);
+                var y = (int)Math.Round(y0 + dy * t);
+                var link = new Rectangle(x - 1, y - 1, 3, 3);
+                _spriteBatch.Draw(_pixel, link, ChainColor);
+            }
+        }
+
         private Rectangle GaugeArea()
         {
             var padX = HudUiMetrics.Scale(3, _resizable);
@@ -169,6 +236,18 @@ namespace EndlessClient.HUD.SkillTree
             var h = Math.Max(4, HudUiMetrics.Scale(10, _resizable));
             return new Rectangle(padX, y, Math.Max(4, DrawArea.Width - padX * 2), h);
         }
+
+        public Rectangle GetGaugeScreenArea()
+        {
+            var area = GaugeArea();
+            return new Rectangle(
+                DrawAreaWithParentOffset.X + area.X,
+                DrawAreaWithParentOffset.Y + area.Y,
+                area.Width,
+                area.Height);
+        }
+
+        public string GetGoldCostText() => _isLocked ? $"{_goldCost}g" : string.Empty;
 
         private void PlaceInGridSlot(int slot)
         {

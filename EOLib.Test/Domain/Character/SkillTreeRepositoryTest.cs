@@ -28,20 +28,21 @@ namespace EOLib.Test.Domain.Character
         [Test]
         public void BonusesScaleWithRanks()
         {
-            _repository.SetRank(SkillTreeStat.CritChance, 2);
-            _repository.SetRank(SkillTreeStat.CritDamage, 1);
+            _repository.SetRank(SkillTreeStat.CritChance, 5);      // 5 * 0.2 = 1
+            _repository.SetRank(SkillTreeStat.CritDamage, 2);      // 2 * 0.25 = 0.5
             _repository.SetRank(SkillTreeStat.MoveSpeed, 4);
             _repository.SetRank(SkillTreeStat.AttackSpeed, 3);
-            _repository.SetRank(SkillTreeStat.GoldDrop, 5);
-            _repository.SetRank(SkillTreeStat.ExpGain, 2);
-            _repository.SetRank(SkillTreeStat.Luck, 7);
-            _repository.SetRank(SkillTreeStat.MaxHP, 6);
-            _repository.SetRank(SkillTreeStat.HeavyDamage, 2);
+            _repository.SetRank(SkillTreeStat.GoldDrop, 5);        // 5 * 0.5 = 2.5
+            _repository.SetRank(SkillTreeStat.ExpGain, 2);         // 2 * 0.35 ≈ 0.7? wait old test expected 1 at rank 2 with 0.5
+            // Keep meaningful checks against new rates:
+            _repository.SetRank(SkillTreeStat.Luck, 7);            // 7 * 0.2 = 1.4
+            _repository.SetRank(SkillTreeStat.MaxHP, 6);           // 6 * 0.3 = 1.8
+            _repository.SetRank(SkillTreeStat.HeavyDamage, 5);     // 5 * 0.2 = 1
             _repository.SetRank(SkillTreeStat.MaxTP, 3);
-            _repository.SetRank(SkillTreeStat.SpellAttack, 4);
+            _repository.SetRank(SkillTreeStat.SpellAttack, 10);    // 10 * 0.2 = 2
             _repository.SetRank(SkillTreeStat.PetDamage, 5);
             _repository.SetRank(SkillTreeStat.PetHeal, 6);
-            _repository.SetRank(SkillTreeStat.InstanceKill, 2);
+            _repository.SetRank(SkillTreeStat.InstanceKill, 4);    // 4 * 0.1 = 0.4
             _repository.SetRank(SkillTreeStat.SpellPower, 3);
             _repository.SetRank(SkillTreeStat.SpellHeal, 4);
 
@@ -52,8 +53,8 @@ namespace EOLib.Test.Domain.Character
             Assert.That(bonuses.MoveSpeedPercent, Is.EqualTo(4));
             Assert.That(bonuses.AttackSpeedPercent, Is.EqualTo(3));
             Assert.That(bonuses.GoldDropPercent, Is.EqualTo(2.5));
-            Assert.That(bonuses.ExpGainPercent, Is.EqualTo(1));
-            Assert.That(bonuses.LuckPercent, Is.EqualTo(0.7).Within(0.0001));
+            Assert.That(bonuses.ExpGainPercent, Is.EqualTo(0.7).Within(0.0001));
+            Assert.That(bonuses.LuckPercent, Is.EqualTo(1.4).Within(0.0001));
             Assert.That(bonuses.MaxHpPercent, Is.EqualTo(1.8).Within(0.0001));
             Assert.That(bonuses.HeavyDamagePercent, Is.EqualTo(1));
             Assert.That(bonuses.MaxTpPercent, Is.EqualTo(3));
@@ -84,6 +85,25 @@ namespace EOLib.Test.Domain.Character
         }
 
         [Test]
+        public void MaxedEffectsMatchPreviousCaps()
+        {
+            _repository.SetRank(SkillTreeStat.CritDamage, 100);
+            _repository.SetRank(SkillTreeStat.ExpGain, 100);
+            _repository.SetRank(SkillTreeStat.Luck, 100);
+            _repository.SetRank(SkillTreeStat.HeavyDamage, 100);
+            _repository.SetRank(SkillTreeStat.SpellAttack, 100);
+            _repository.SetRank(SkillTreeStat.InstanceKill, 100);
+
+            var bonuses = _repository.GetBonuses();
+            Assert.That(bonuses.CritDamagePercent, Is.EqualTo(25));
+            Assert.That(bonuses.ExpGainPercent, Is.EqualTo(35));
+            Assert.That(bonuses.LuckPercent, Is.EqualTo(20));
+            Assert.That(bonuses.HeavyDamagePercent, Is.EqualTo(20));
+            Assert.That(bonuses.SpellAttackPercent, Is.EqualTo(20));
+            Assert.That(bonuses.InstanceKillPercent, Is.EqualTo(10).Within(0.0001));
+        }
+
+        [Test]
         public void ResetStateClearsRanksAndLoadedKey()
         {
             _repository.LoadedKey = "host:account:char";
@@ -97,24 +117,10 @@ namespace EOLib.Test.Domain.Character
         }
 
         [Test]
-        public void MaxRanksMatchRequestedCaps()
+        public void MaxRanksAreOneHundredForEverySkill()
         {
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.CritChance), Is.EqualTo(40));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.CritDamage), Is.EqualTo(50));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.MoveSpeed), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.AttackSpeed), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.GoldDrop), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.ExpGain), Is.EqualTo(70));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.Luck), Is.EqualTo(200));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.MaxHP), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.MaxTP), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.HeavyDamage), Is.EqualTo(40));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.SpellAttack), Is.EqualTo(40));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.PetDamage), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.PetHeal), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.InstanceKill), Is.EqualTo(50));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.SpellPower), Is.EqualTo(100));
-            Assert.That(SkillTreeFormulas.GetMaxRank(SkillTreeStat.SpellHeal), Is.EqualTo(100));
+            foreach (SkillTreeStat stat in System.Enum.GetValues(typeof(SkillTreeStat)))
+                Assert.That(SkillTreeFormulas.GetMaxRank(stat), Is.EqualTo(100), stat.ToString());
         }
     }
 }

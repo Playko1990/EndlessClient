@@ -11,9 +11,17 @@ namespace EOLib.Domain.Character
 
         IReadOnlyDictionary<SkillTreeStat, int> Ranks { get; }
 
+        IReadOnlyCollection<SkillTreeStat> PurchasedSkills { get; }
+
         void SetRank(SkillTreeStat stat, int rank);
 
+        void SetPurchased(SkillTreeStat stat, bool purchased);
+
+        bool IsPurchased(SkillTreeStat stat);
+
         void ClearRanks();
+
+        void ClearPurchases();
     }
 
     public interface ISkillTreeProvider
@@ -26,6 +34,8 @@ namespace EOLib.Domain.Character
 
         int GetAvailablePoints(int serverSkillPoints);
 
+        bool IsPurchased(SkillTreeStat stat);
+
         SkillTreeBonuses GetBonuses();
     }
 
@@ -33,16 +43,20 @@ namespace EOLib.Domain.Character
     public class SkillTreeRepository : ISkillTreeRepository, ISkillTreeProvider
     {
         private readonly Dictionary<SkillTreeStat, int> _ranks;
+        private readonly HashSet<SkillTreeStat> _purchased;
 
         public string LoadedKey { get; set; }
 
         public IReadOnlyDictionary<SkillTreeStat, int> Ranks => _ranks;
+
+        public IReadOnlyCollection<SkillTreeStat> PurchasedSkills => _purchased;
 
         public int TotalSpent => _ranks.Values.Sum();
 
         public SkillTreeRepository()
         {
             _ranks = CreateEmptyRanks();
+            _purchased = new HashSet<SkillTreeStat>();
             ResetState();
         }
 
@@ -51,6 +65,8 @@ namespace EOLib.Domain.Character
 
         public int GetAvailablePoints(int serverSkillPoints) =>
             Math.Max(0, serverSkillPoints - TotalSpent);
+
+        public bool IsPurchased(SkillTreeStat stat) => _purchased.Contains(stat);
 
         public SkillTreeBonuses GetBonuses() => SkillTreeBonuses.FromRanks(GetRank);
 
@@ -62,16 +78,27 @@ namespace EOLib.Domain.Character
             _ranks[stat] = rank;
         }
 
+        public void SetPurchased(SkillTreeStat stat, bool purchased)
+        {
+            if (purchased)
+                _purchased.Add(stat);
+            else
+                _purchased.Remove(stat);
+        }
+
         public void ClearRanks()
         {
             foreach (var key in _ranks.Keys.ToList())
                 _ranks[key] = 0;
         }
 
+        public void ClearPurchases() => _purchased.Clear();
+
         public void ResetState()
         {
             LoadedKey = null;
             ClearRanks();
+            ClearPurchases();
         }
 
         private static Dictionary<SkillTreeStat, int> CreateEmptyRanks()

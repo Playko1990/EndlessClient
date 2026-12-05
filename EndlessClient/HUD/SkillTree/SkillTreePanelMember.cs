@@ -275,7 +275,7 @@ namespace EndlessClient.HUD.SkillTree
             SkillTreeStat.SpellAttack => "Spell Atk",
             SkillTreeStat.PetDamage => "Pet Dmg",
             SkillTreeStat.PetHeal => "Pet Heal",
-            SkillTreeStat.InstanceKill => "Inst Kill",
+            SkillTreeStat.InstanceKill => "Get Instance Killed",
             SkillTreeStat.SpellPower => "Spell Dmg",
             SkillTreeStat.SpellHeal => "Spell Heal",
             _ => stat.ToString()
